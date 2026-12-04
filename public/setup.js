@@ -38,7 +38,8 @@
         arsenal: {name: "Оружейная", type: 9, cost: 3, quantity: 1},
         observatory: {name: "Обсерватория", type: 9, cost: 4, quantity: 1},
         poor_house: {name: "Богадельня", type: 9, cost: 4, quantity: 1},
-        monument: {name: "Монумент", type: 9, cost: 4, quantity: 1},
+        monument: {name: "Монумент", type: 9, cost: 5, quantity: 1,
+            description: "Считается за 2 квартала, если слева построено меньше 4-х кварталов"},
         basilica: {name: "Базилика", type: 9, cost: 4, quantity: 1},
         museum: {name: "Музей", type: 9, cost: 4, quantity: 1},
         quarry: {name: "Каменоломня", type: 9, cost: 4, quantity: 1},
@@ -66,7 +67,7 @@
         catacombs: {name: "Катакомбы", type: 9, cost: 2, quantity: 1,
             description: "Не учитывается в счет кварталов для строительства города. В конце игры получите 2 дополнительных очка",
             image: "/citadels/cards/catacombs.jpg", fullCardImage: true},
-        architects_workshop: {name: "Мастерская зодчих", type: 9, cost: 5, quantity: 1,
+        architects_workshop: {name: "Мастерская зодчих", type: 9, cost: 4, quantity: 1,
             description: "Раз в ход за 3 золотых снизьте плату за строительство всех карт вашей руки на 1 до конца игры",
             image: "/citadels/cards/architects_workshop.jpg", fullCardImage: true},
         winery: {name: "Винодельня", type: 9, cost: 3, quantity: 1,
@@ -78,14 +79,14 @@
         conspirators_house: {name: "Дом заговорщиков", type: 9, cost: 6, quantity: 1,
             description: "Раз в ход тайно выберите персонажа для сброса в следующем раунде",
             image: "/citadels/cards/conspirators_house.jpg", fullCardImage: true},
-        divination_tower: {name: "Башня прорицателя", type: 9, cost: 4, quantity: 1,
+        divination_tower: {name: "Башня прорицателя", type: 9, cost: 3, quantity: 1,
             description: "Раз в ход посмотрите столько верхних карт колоды, сколько берёте при выборе ресурса „карты“, не меняя их порядка",
             image: "/citadels/cards/divination_tower.jpg", fullCardImage: true},
         artisans_court: {name: "Ремесленный двор", type: 9, cost: 4, quantity: 1,
             description: "В конце хода получите 1 золотой, если размер вашего города не увеличился",
             image: "/citadels/cards/artisans_court.jpg", fullCardImage: true},
         judicial_chamber: {name: "Судейская палата", type: 9, cost: 3, quantity: 1,
-            description: "Один раз запретите всем игрокам строительство на следующий раунд",
+            description: "Один раз запретите всем игрокам строительство на следующий раунд. Если до начала этого раунда Палату разрушат, её запрет отменяется.",
             image: "/citadels/cards/judicial_chamber.jpg", fullCardImage: true},
         seminary: {name: "Семинария", type: 5, cost: 4, quantity: 0, description: "",
             image: "/citadels/cards/seminary.jpg", fullCardImage: true},
@@ -103,11 +104,14 @@
             image: "/citadels/cards/citadel.jpg", fullCardImage: true},
         flea_market: {name: "Барахолка", type: 9, cost: 2, quantity: 1,
             description: "Раз в свой ход можете сбросить 1 карту из руки, чтобы взять 1 карту из колоды.",
-            image: "/citadels/cards/flea_market.jpg", fullCardImage: true}
+            image: "/citadels/cards/flea_market.jpg", fullCardImage: true},
+        old_chest: {name: "Старый сундук", type: 9, cost: 1, quantity: 1,
+            description: "При разрушении этого квартала его владелец получает 3 золотых.",
+            image: "/citadels/cards/old_chest.jpg", fullCardImage: true}
     };
 
     const FORMAT = "citadels-setup";
-    const VERSION = 1;
+    const VERSION = 2;
     const MAX_COPIES = 99;
     const MAX_FILE_SIZE = 65536;
     const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -156,11 +160,17 @@
         {type: 0, name: "Без типа"}
     ];
     const timerPresets = {
-        short: {name: "Быстрая", characterDurationMs: 60000, mainDurationMs: 40000, responseDurationMs: 10000},
-        normal: {name: "Обычная", characterDurationMs: 90000, mainDurationMs: 75000, responseDurationMs: 20000},
+        short: {name: "Быстрая", characterDurationMs: 50000, mainDurationMs: 40000, responseDurationMs: 15000},
+        normal: {name: "Обычная", characterDurationMs: 70000, mainDurationMs: 60000, responseDurationMs: 18000},
         long: {name: "Длинная", characterDurationMs: 150000, mainDurationMs: 150000, responseDurationMs: 40000}
     };
     const timerLimits = {
+        characterDurationMs: {min: 30000, max: 240000},
+        mainDurationMs: {min: 30000, max: 180000},
+        responseDurationMs: {min: 10000, max: 60000}
+    };
+    // Saved games retain durations accepted before the setup editor limits were reduced.
+    const snapshotTimerLimits = {
         characterDurationMs: {min: 30000, max: 900000},
         mainDurationMs: {min: 30000, max: 600000},
         responseDurationMs: {min: 10000, max: 120000}
@@ -188,41 +198,64 @@
     function normalizeBasicCounts(value) {
         if (value === undefined)
             return getDefaultBasicCounts();
-        assertObject(value, "Базовая колода");
-        assertKeys(value, basicIds, "Базовая колода");
+        return normalizeDistrictCounts(value, basicIds, "Базовая колода", true);
+    }
+
+    function normalizeDistrictCounts(value, ids, label, keepZeros) {
+        assertObject(value, label);
+        assertKeys(value, ids, label);
         const result = {};
-        basicIds.forEach(id => {
+        ids.forEach(id => {
             const count = own(value, id) ? value[id] : 0;
             if (!Number.isInteger(count) || count < 0 || count > MAX_COPIES)
                 throw new Error(districts[id].name + ": укажите целое количество от 0 до " + MAX_COPIES + ".");
-            result[id] = count;
+            if (keepZeros || count > 0) result[id] = count;
         });
         return result;
     }
 
     function normalizeUniqueDistricts(value, players) {
-        if (!Array.isArray(value) || Array.from(value).some(id => typeof id !== "string" || !uniqueIds.includes(id)))
-            throw new Error("Особые кварталы: неизвестная карта или неверный список.");
-        if (new Set(value).size !== value.length)
-            throw new Error("Особые кварталы не должны повторяться.");
+        // Version-one packs, built-in presets and older start-game clients use one ID per name.
+        if (Array.isArray(value)) {
+            if (Array.from(value).some(id => typeof id !== "string" || !uniqueIds.includes(id)))
+                throw new Error("Особые кварталы: неизвестная карта или неверный список.");
+            if (new Set(value).size !== value.length)
+                throw new Error("Особые кварталы не должны повторяться в списке.");
+            value = Object.fromEntries(value.map(id => [id, 1]));
+        }
+        const counts = normalizeDistrictCounts(value, uniqueIds, "Особые кварталы", false);
         if (players !== undefined) {
-            const errors = getDistrictPlayerErrors(value, players);
+            const errors = getDistrictPlayerErrors(counts, players);
             if (errors.length) throw new Error(errors.join("\n"));
         }
-        return value.slice();
+        return counts;
     }
 
     function getDistrictPlayerErrors(value, players) {
         if (players >= 4) return [];
         const restricted = {theater: "Театр", conspirators_house: "Дом заговорщиков"};
-        return Object.keys(restricted).filter(id => value.includes(id))
+        return Object.keys(restricted).filter(id => value[id] > 0)
             .map(id => restricted[id] + " доступен только при 4–8 игроках.");
     }
+    const characterVariants = [1, 2, 3, 4];
+    const characterNames = {
+        "1_1": "Ассасин", "1_2": "Ведьма", "1_3": "Магистрат", "1_4": "Кукловод",
+        "2_1": "Вор", "2_2": "Шантажистка", "2_3": "Шпион", "2_4": "Разбойница",
+        "3_1": "Маг", "3_2": "Волшебник", "3_3": "Провидица", "3_4": "Шаман",
+        "4_1": "Король", "4_2": "Император", "4_3": "Патриций", "4_4": "Визирь",
+        "5_1": "Епископ", "5_2": "Аббат", "5_3": "Кардинал", "5_4": "Патриарх",
+        "6_1": "Торговка", "6_2": "Алхимик", "6_3": "Лавочник", "6_4": "Процентщица",
+        "7_1": "Зодчий", "7_2": "Навигатор", "7_3": "Учёный", "7_4": "Коллекционер",
+        "8_1": "Кондотьер", "8_2": "Дипломат", "8_3": "Маршал", "8_4": "Стратег",
+        "9_1": "Скульптор", "9_2": "Королева", "9_3": "Мытарь", "9_4": "Реставратор"
+    };
     const characterRequirements = {
-        "4_2": {name: "Император", players: 3},
-        "9_1": {name: "Скульптор", players: 3},
-        "9_2": {name: "Королева", players: 5},
-        "9_3": {name: "Мытарь", players: 3}
+        "1_4": {name: characterNames["1_4"], players: 4},
+        "4_2": {name: characterNames["4_2"], players: 3},
+        "9_1": {name: characterNames["9_1"], players: 3},
+        "9_2": {name: characterNames["9_2"], players: 5},
+        "9_3": {name: characterNames["9_3"], players: 3},
+        "9_4": {name: characterNames["9_4"], players: 3}
     };
 
     function getCharacterPlayerErrors(value, players) {
@@ -239,8 +272,7 @@
 
     function normalizeCharacters(value, players) {
         if (!Array.isArray(value) || ![8, 9].includes(value.length) || Array.from(value).some((id, index) => {
-            const match = typeof id === "string" && id.match(/^([1-9])_([1-3])$/);
-            return !match || Number(match[1]) !== index + 1;
+            return typeof id !== "string" || !own(characterNames, id) || Number(id[0]) !== index + 1;
         }))
             throw new Error("Выберите по одному персонажу каждого ранга в порядке от 1 до 8 или 9.");
         if (players !== undefined) {
@@ -252,15 +284,15 @@
 
     // Preserve the server's legacy defaults/clamping for old socket clients
     // and saved rooms. File imports use strict validation instead.
-    function normalizeTimerSettings(value, strict) {
+    function normalizeTimerSettings(value, strict, limits = timerLimits) {
         const settings = value || {};
         if (strict) {
             assertObject(value, "Таймер");
-            assertKeys(value, ["enabled", "preset"].concat(Object.keys(timerLimits)), "Таймер");
+            assertKeys(value, ["enabled", "preset"].concat(Object.keys(limits)), "Таймер");
             if (typeof settings.enabled !== "boolean" || !(settings.preset === "custom" || own(timerPresets, settings.preset)))
                 throw new Error("Таймер: неверное включение или пресет.");
-            Object.keys(timerLimits).forEach(key => {
-                const duration = settings[key], limit = timerLimits[key];
+            Object.keys(limits).forEach(key => {
+                const duration = settings[key], limit = limits[key];
                 if (!Number.isInteger(duration) || (duration !== 0 && (duration < limit.min || duration > limit.max)))
                     throw new Error("Таймер: " + key + " должен быть 0 или целым числом от " + limit.min + " до " + limit.max + " мс.");
             });
@@ -268,19 +300,19 @@
         const preset = settings.preset === "custom" || own(timerPresets, settings.preset) ? settings.preset : "normal";
         const defaults = timerPresets[preset] || timerPresets.normal;
         const result = {enabled: settings.enabled !== false, preset};
-        Object.keys(timerLimits).forEach(key => {
-            const limit = timerLimits[key];
+        Object.keys(limits).forEach(key => {
+            const limit = limits[key];
             const duration = Math.floor(Number(settings[key] !== undefined ? settings[key] : defaults[key]) || 0);
             result[key] = duration ? Math.min(limit.max, Math.max(limit.min, duration)) : 0;
         });
-        result.enabled = result.enabled && Object.keys(timerLimits).some(key => result[key] > 0);
+        result.enabled = result.enabled && Object.keys(limits).some(key => result[key] > 0);
         return result;
     }
 
     function normalizeStarting(value = {}) {
         assertObject(value, "Стартовые ресурсы");
-        assertKeys(value, ["handSize", "minUnique", "gold", "exactUnique", "firstCrownReduction"], "Стартовые ресурсы");
-        const result = Object.assign({handSize: 4, minUnique: 0, gold: 2, exactUnique: false}, value);
+        assertKeys(value, ["handSize", "minUnique", "gold", "exactUnique", "balanced", "firstCrownReduction"], "Стартовые ресурсы");
+        const result = Object.assign({handSize: 4, minUnique: 0, gold: 2, exactUnique: false, balanced: false}, value);
         const labels = {handSize: "Карт на старте", minUnique: "Минимум особых кварталов", gold: "Стартовое золото"};
         Object.keys(labels).forEach(key => {
             if (!Number.isSafeInteger(result[key]) || result[key] < 0)
@@ -288,6 +320,8 @@
         });
         if (typeof result.exactUnique !== "boolean")
             throw new Error("Фиксированное число особых кварталов: ожидается логическое значение.");
+        if (typeof result.balanced !== "boolean")
+            throw new Error("Равномерная раздача: ожидается логическое значение.");
         if (result.minUnique > result.handSize)
             throw new Error("Минимум особых кварталов не может превышать размер стартовой руки.");
         const reduction = own(value, "firstCrownReduction") ? value.firstCrownReduction : {};
@@ -309,7 +343,7 @@
 
     function normalizeRules(value = {}) {
         assertObject(value, "Правила партии");
-        assertKeys(value, ["citySize", "bonuses", "preventRepeatedRandomDiscard", "duplicateLimit", "diplomatCompleteCity", "magistrateOverLimit"], "Правила партии");
+        assertKeys(value, ["citySize", "bonuses", "preventRepeatedRandomDiscard", "duplicateLimit", "diplomatCompleteCity", "magistrateOverLimit", "banditShareOnMagicianExchange"], "Правила партии");
         const citySize = own(value, "citySize") ? value.citySize : null;
         if (citySize !== null && (!Number.isInteger(citySize) || citySize < 2 || citySize > 10))
             throw new Error("Размер завершённого города: укажите целое число от 2 до 10.");
@@ -331,7 +365,10 @@
         const magistrateOverLimit = own(value, "magistrateOverLimit") ? value.magistrateOverLimit : false;
         if (typeof diplomatCompleteCity !== "boolean" || typeof magistrateOverLimit !== "boolean")
             throw new Error("Настройки Дипломата и Магистрата: ожидается логическое значение.");
-        return {citySize, bonuses, preventRepeatedRandomDiscard, duplicateLimit, diplomatCompleteCity, magistrateOverLimit};
+        const banditShareOnMagicianExchange = own(value, "banditShareOnMagicianExchange") ? value.banditShareOnMagicianExchange : false;
+        if (typeof banditShareOnMagicianExchange !== "boolean")
+            throw new Error("Второй жетон Разбойницы при обмене карт Магом: ожидается логическое значение.");
+        return {citySize, bonuses, preventRepeatedRandomDiscard, duplicateLimit, diplomatCompleteCity, magistrateOverLimit, banditShareOnMagicianExchange};
     }
 
     function getStartingResources(value, firstCrown) {
@@ -351,14 +388,72 @@
         return {cards, unique, basic: cards - unique};
     }
 
-    function normalizeSetup(value) {
+    const balancedDealError = "Невозможно раздать стартовые руки с заданным лимитом карт одного цвета. Измените состав колоды или стартовые ресурсы.";
+
+    // Reserve the guaranteed specials, then find a joint allocation of the remaining
+    // cards. Edges go from source to seats, from seats to colors and from colors to sink.
+    function getBalancedStartingPlan(countsByType, players, value, firstCrownIndex = 0, reorder = array => array) {
+        const starting = normalizeStarting(value);
+        const {unique, cards} = getStartingRequirements(starting, players);
+        if (!Number.isInteger(firstCrownIndex) || firstCrownIndex < 0 || firstCrownIndex >= players)
+            throw new Error("Неверный индекс первого владельца короны.");
+        const kinds = groups.map(group => group.type).concat(9);
+        if (unique > (countsByType[9] || 0)) return null;
+        const source = players + kinds.length, sink = source + 1;
+        const residual = Array.from({length: sink + 1}, () => Array(sink + 1).fill(0));
+        kinds.forEach((kind, i) => {
+            residual[players + i][sink] = (countsByType[kind] || 0) - (kind === 9 ? unique : 0);
+        });
+        for (let seat = 0; seat < players; seat++) {
+            const handSize = starting.handSize - (seat === firstCrownIndex ? starting.firstCrownReduction.cards : 0);
+            const remaining = handSize - starting.minUnique;
+            const limit = starting.exactUnique ? Math.ceil(remaining / 4) : Math.ceil(handSize / 5);
+            if (!starting.exactUnique && starting.minUnique > limit) return null;
+            const extraSpecials = starting.exactUnique ? 0 : limit - starting.minUnique;
+            residual[source][seat] = remaining;
+            kinds.forEach((kind, i) => {
+                residual[seat][players + i] = kind === 9 ? extraSpecials : limit;
+            });
+        }
+        // Reverse edges allow moving an earlier allocation when a later seat needs
+        // a scarce color. Validation uses stable order; the deal shuffles each node's choices.
+        const neighbors = residual.map(row => reorder(Array.from(row.keys())));
+        let missing = cards - unique;
+        while (missing > 0) {
+            const parent = Array(sink + 1).fill(-1);
+            const queue = [source];
+            parent[source] = source;
+            for (let head = 0; head < queue.length && parent[sink] < 0; head++) {
+                const from = queue[head];
+                for (const to of neighbors[from]) {
+                    if (parent[to] !== -1 || residual[from][to] <= 0) continue;
+                    parent[to] = from;
+                    queue.push(to);
+                }
+            }
+            if (parent[sink] < 0) return null;
+            let amount = missing;
+            for (let to = sink; to !== source; to = parent[to])
+                amount = Math.min(amount, residual[parent[to]][to]);
+            for (let to = sink; to !== source; to = parent[to]) {
+                residual[parent[to]][to] -= amount;
+                residual[to][parent[to]] += amount;
+            }
+            missing -= amount;
+        }
+        return Array.from({length: players}, (_, seat) => Object.fromEntries(kinds.map((kind, i) =>
+            [kind, residual[players + i][seat] + (kind === 9 ? starting.minUnique : 0)])));
+    }
+
+    function normalizeSetup(value, {restoreSnapshot = false} = {}) {
         assertObject(value, "Настройки");
-        if (value.format !== FORMAT || value.version !== VERSION)
+        if (value.format !== FORMAT || ![1, VERSION].includes(value.version))
             throw new Error("Неподдерживаемый формат или версия файла настроек.");
         assertKeys(value, ["format", "version", "districts", "characters", "timer", "metadata", "starting", "rules"], "Настройки");
         assertObject(value.districts, "Кварталы");
         assertKeys(value.districts, ["basic", "unique"], "Кварталы");
         assertObject(value.districts.basic, "Базовая колода");
+        if (value.version === VERSION) assertObject(value.districts.unique, "Особые кварталы");
         const result = {
             format: FORMAT,
             version: VERSION,
@@ -367,7 +462,7 @@
                 unique: normalizeUniqueDistricts(value.districts.unique)
             },
             characters: normalizeCharacters(value.characters),
-            timer: normalizeTimerSettings(value.timer, true),
+            timer: normalizeTimerSettings(value.timer, true, restoreSnapshot ? snapshotTimerLimits : timerLimits),
             starting: normalizeStarting(value.starting),
             rules: normalizeRules(value.rules)
         };
@@ -397,10 +492,10 @@
     function getDefaultSetup(players = 2) {
         return normalizeSetup({
             format: FORMAT, version: VERSION,
-            districts: {basic: getDefaultBasicCounts(), unique: [
-                "dragon_gate", "factory", "haunted_quarter", "imperial_treasury", "keep",
-                "laboratory", "library", "map_room", "quarry", "den_of_thieves", "well_of_wishes"
-            ]},
+            districts: {basic: getDefaultBasicCounts(), unique: {
+                dragon_gate: 1, factory: 1, haunted_quarter: 1, imperial_treasury: 1, keep: 1,
+                laboratory: 1, library: 1, map_room: 1, quarry: 1, den_of_thieves: 1, well_of_wishes: 1
+            }},
             characters: Array.from({length: [3, 8].includes(players) ? 9 : 8}, (_, index) => (index + 1) + "_1"),
             timer: normalizeTimerSettings(), metadata: {presetId: "basic"}
         });
@@ -413,9 +508,10 @@
         groups.forEach(group => byType[group.type] = 0);
         basicIds.forEach(id => byType[districts[id].type] += counts[id]);
         const basicTotal = basicIds.reduce((sum, id) => sum + counts[id], 0);
+        const uniqueTotal = Object.values(selected).reduce((sum, count) => sum + count, 0);
         return {
-            basic: basicTotal, unique: selected.length, total: basicTotal + selected.length, byType,
-            buildableKinds: basicIds.filter(id => counts[id] > 0).length + selected.filter(id => id !== "secret_vault").length
+            basic: basicTotal, unique: uniqueTotal, total: basicTotal + uniqueTotal, byType,
+            buildableKinds: basicIds.filter(id => counts[id] > 0).length + Object.keys(selected).filter(id => id !== "secret_vault").length
         };
     }
 
@@ -430,17 +526,34 @@
     }
 
     function getCityDistrictCount(city) {
-        return city.reduce((size, card) => size + (card.type === "catacombs" ? 0 : card.type === "monument" ? 2 : 1), 0);
+        return city.reduce((size, card) => {
+            if (card.type === "catacombs") return size;
+            return size + (card.type === "monument" && size < 4 ? 2 : 1);
+        }, 0);
+    }
+    function getCharacterBuildRestriction(character, building, shamanForbiddenKind) {
+        const kind = getDistrictType(building);
+        if (shamanForbiddenKind != null && shamanForbiddenKind === kind) return "Этот тип кварталов запрещён Шаманом";
+        if (character === "5_4" && kind !== 5 && kind !== 9) return "Патриарх может строить только церковные и особые кварталы";
+        if (character === "7_4" && building.cost < 4) return "Коллекционер может строить кварталы номиналом от 4";
+        if (character === "9_4") return "Реставратор может только заменять кварталы";
+        return null;
+    }
+    function hasUnlimitedColorBuild(character, building) {
+        const kind = getDistrictType(building);
+        return character === "4_4" && kind === 4 || character === "6_3" && kind === 6;
     }
     function getBuildCost(city, card) {
         return Math.max(0, card.cost - (card.buildDiscount || 0)
             - (getDistrictType(card) === 9 ? countDistricts(city, "factory") : 0));
     }
+    const doubleIncomeDistricts = ["sloboda", "exchange", "papal_residence", "citadel"];
+    function getDistrictIncome(card, color) {
+        return (getDistrictType(card) === color ? 1 + Number(doubleIncomeDistricts.includes(card.type)) : 0)
+            + Number(card.type === "school_of_magic");
+    }
     function getColorIncome(city, color) {
-        const extraSources = ["sloboda", "exchange", "papal_residence", "citadel"];
-        return city.reduce((income, card) => income
-            + (getDistrictType(card) === color ? 1 + Number(extraSources.includes(card.type)) : 0)
-            + Number(card.type === "school_of_magic"), 0);
+        return city.reduce((income, card) => income + getDistrictIncome(card, color), 0);
     }
     function getResourceCardCount(city) {
         return 2 + countDistricts(city, "observatory");
@@ -457,6 +570,38 @@
         const outgoingSameType = city[removeIndex]?.type === typeId;
         return existing <= limit || outgoingSameType;
     }
+    function getKeepProtection(city, index) {
+        if (!Number.isInteger(index) || !city[index] || city[index].type === "keep") return null;
+        return city[index - 1]?.type === "keep" || city[index + 1]?.type === "keep"
+            ? "Квартал защищён соседним Фортом от персонажей ранга 8" : null;
+    }
+
+    function getStrategistTarget(city, index, gold, citySize, protection) {
+        const card = city[index];
+        if (!card) return {reason: "Нет постройки"};
+        const reserve = card.cost + 2 + getGreatWallCount(city);
+        const immunity = protection === true ? "Город защищён Епископом" : protection || getKeepProtection(city, index);
+        let reason;
+        if (immunity) reason = immunity;
+        else if (getCityDistrictCount(city) >= citySize) reason = "Город завершён";
+        else if (gold < reserve) reason = "Для возврата нужно иметь " + reserve + " золота";
+        return {reserve, compensation: card.cost, reason};
+    }
+
+    function getRestorationReason(city, index, incoming, rules, buildingBan, forbiddenKind, building = incoming) {
+        const outgoing = city[index];
+        if (!outgoing || !incoming) return "Выберите квартал в городе и карту из руки";
+        if (buildingBan) return "Строительство запрещено Судейской палатой";
+        if (building.type === "secret_vault") return "Тайное убежище нельзя поместить в город";
+        const restriction = getCharacterBuildRestriction(null, building, forbiddenKind);
+        if (restriction) return restriction;
+        if (Math.abs(getBuildCost(city, incoming) - outgoing.cost) > 3)
+            return "Разница между номиналом постройки и стоимостью карты в руке превышает 3";
+        if (!canAddDistrict(city, building.type, rules, {removeIndex: index, ignoreLimit: countDistricts(city, "quarry") > 0}))
+            return "Превышен лимит повторяющихся кварталов";
+        return null;
+    }
+
     function getCitySize(players, rules) {
         const custom = normalizeRules(rules).citySize;
         return custom === null ? (players === 3 ? 8 : 7) : custom;
@@ -493,7 +638,7 @@
                 const bonuses = {
                     all_colors: specialCount > 0 && counts.every(count => count > 0) ? allColorsBonus : 0,
                     capitol: specialCount >= 3 || counts.some(count => count >= 3) ? 3 * capitols : 0,
-                    well_of_wishes: specialCount * wells,
+                    well_of_wishes: (specialCount - 1) * wells,
                     ivory_tower: specialCount === 1 ? 5 * towers : 0
                 };
                 const bonus = Object.values(bonuses).reduce((sum, points) => sum + points, 0);
@@ -518,11 +663,12 @@
 
     function calculateDistrictScoreDetails(city, {
         handCount = 0, gold = 0, crowned = false, allColorsBonus = 3,
-        firstCityBonus = 0, completedCityBonus = 0, secretVaultCount = 0
+        firstCityBonus = 0, completedCityBonus = 0, secretVaultCount = 0, moneylenderPoints = 0
     } = {}) {
         const labels = {
             all_colors: "Разноцвет",
             decorations: "Украшения",
+            moneylender: "Процентщица",
             first_city: "Первый завершённый город",
             completed_city: "Завершённый город"
         };
@@ -549,6 +695,7 @@
         add("first_city", firstCityBonus);
         add("completed_city", completedCityBonus);
         add("secret_vault", secretVaultCount * 3);
+        add("moneylender", moneylenderPoints);
         const bonuses = [...bonusPoints].map(([id, points]) => ({id, label: labels[id] || districts[id].name, points}));
         return {
             citySize: getCityDistrictCount(city),
@@ -560,6 +707,12 @@
 
     function calculateDistrictScore(city, options) {
         return calculateDistrictScoreDetails(city, options).total;
+    }
+
+    function getGameEndReason(room) {
+        if (room.phase !== 0) return null;
+        // Older hosts marked their final board only by assigning a winner.
+        return room.gameEndReason || (room.winnerPlayer != null ? "completed" : null);
     }
 
     function getPlayerScoreDetails(data, slot) {
@@ -586,12 +739,46 @@
         const historicalRules = data.gameSetup && data.gameSetup.rules;
         const knownRules = historicalRules && typeof historicalRules === "object" && !Array.isArray(historicalRules);
         const finalDifference = data.playerScore && data.playerScore[slot] - details.total;
-        if (knownRules && data.phase === 0 && data.winnerPlayer != null && finalDifference > 0
+        if (knownRules && getGameEndReason(data) && finalDifference > 0
             && finalDifference % 3 === 0 && finalDifference <= handCount * 3) {
             details.bonuses.push({id: "secret_vault", label: districts.secret_vault.name, points: finalDifference});
             details.total += finalDifference;
         }
         return details;
+    }
+
+    function canShowSlotRemoval(room, slot) {
+        return room.phase > 0 && room.ender == null && Number.isInteger(slot)
+            && room.playerSlots[slot] === null && Array.isArray(room.playerCharacter?.[slot])
+            && Object.keys(room.playerCharacter).length >= 5;
+    }
+
+    function getSlotRemovalBlock(room, slot) {
+        if (room.phase === 1 || room.phase === 1.5)
+            return "Нельзя удалить слот, пока идет выбор персонажей";
+        if (room.seerReturnSlot != null)
+            return "Нельзя удалить слот, пока Провидица раздаёт карты";
+        if (room.targetSlot === slot) {
+            if (room.phase === 3) {
+                if (room.currentCharacter === "2_3") return "Нельзя удалить слот, пока Шпион смотрит карты этого игрока";
+                if (room.currentCharacter === "3_2") return "Нельзя удалить слот, пока Волшебник смотрит карты этого игрока";
+                if (room.currentCharacter === "3_4") return "Нельзя удалить слот, пока Шаман выбирает карты для обмена с этим игроком";
+            }
+            return "Нельзя удалить слот, пока другой персонаж взаимодействует с этим игроком";
+        }
+        return null;
+    }
+
+    function getRankEightProtection(room, slot, ownsRole = id => room.playerCharacter?.[slot]?.includes(id)) {
+        if (slot == null) return null;
+        if (room.banditShareSlot === slot) return "Город защищён вторым жетоном Разбойницы";
+        if (room.witched === "5_1")
+            return room.witchedstate === 1 && ownsRole("1_2") ? "Город Ведьмы защищён Епископом" : null;
+        return room.assassined !== "5_1" && ownsRole("5_1") ? "Город защищён Епископом" : null;
+    }
+
+    function canBanditMark(room, id) {
+        return room.characterInGame.indexOf(id) >= 2 && !room.characterFace.includes(id) && id !== room.assassined;
     }
 
     function getStartErrors(value, players) {
@@ -615,16 +802,21 @@
             errors.push("Недостаточно особых кварталов: нужно минимум " + required.unique + ", выбрано " + summary.unique + ".");
         if (setup.starting.exactUnique && required.basic > summary.basic)
             errors.push("Недостаточно базовых кварталов для фиксированного числа особых: нужно " + required.basic + ", в наборе: " + summary.basic + ".");
+        if (setup.starting.balanced && required.cards <= summary.total && required.unique <= summary.unique
+            && (!setup.starting.exactUnique || required.basic <= summary.basic)
+            && !getBalancedStartingPlan({...summary.byType, 9: summary.unique}, players, setup.starting))
+            errors.push(balancedDealError);
         if (summary.total < minimum)
             errors.push("Недостаточно карт: " + summary.total + ". Для " + players + " игроков нужно минимум " + minimum + " (" + citySize + " × " + players + ").");
-        const ignoresDuplicateLimit = setup.districts.unique.includes("quarry") || setup.characters.includes("3_2");
+        const unique = setup.districts.unique;
+        const ignoresDuplicateLimit = unique.quarry > 0 || setup.characters.includes("3_2");
         const copiesPerName = ignoresDuplicateLimit ? Infinity : setup.rules.duplicateLimit + 1;
-        // A Monument can be built first, but may not be the finishing district.
-        // The selected deck has at most one physical copy of each special.
-        const monumentCapacity = citySize > 2 && setup.districts.unique.includes("monument") ? 2 : 0;
+        // At most two Monuments can be built with fewer than four city spaces to their left.
+        const monuments = Math.min(unique.monument || 0, copiesPerName);
         const capacity = basicIds.reduce((sum, id) => sum + Math.min(setup.districts.basic[id], copiesPerName), 0)
-            + setup.districts.unique.filter(id => !["secret_vault", "catacombs", "monument"].includes(id)).length
-            + monumentCapacity;
+            + Object.entries(unique).reduce((sum, [id, count]) =>
+                ["secret_vault", "catacombs", "monument"].includes(id) ? sum : sum + Math.min(count, copiesPerName), 0)
+            + monuments + Math.min(2, monuments);
         if (capacity < citySize)
             errors.push("Недостаточная вместимость города: " + capacity + " при размере " + citySize
                 + ". Проверьте количество разных кварталов и лимит повторяющихся карт.");
@@ -700,15 +892,16 @@
     }
 
     return {
-        FORMAT, VERSION, MAX_COPIES, MAX_FILE_SIZE,
+        FORMAT, VERSION, MAX_COPIES, MAX_FILE_SIZE, getRankEightProtection, canBanditMark, canShowSlotRemoval, getSlotRemovalBlock,
         backgrounds, normalizeBackgroundId, createBackgroundStore,
         districts, basicIds, uniqueIds, groups, timerPresets, timerLimits,
         getDefaultBasicCounts, normalizeBasicCounts, normalizeUniqueDistricts, getDistrictPlayerErrors,
-        normalizeCharacters, getCharacterPlayerErrors, characterRequirements,
+        normalizeCharacters, getCharacterPlayerErrors, characterRequirements, characterVariants, characterNames,
         normalizeTimerSettings, normalizeStarting, normalizeRules, normalizeSetup,
-        getStartingResources, getStartingRequirements, createDraftStore,
-        calculateDistrictScore, calculateDistrictScoreDetails, getPlayerScoreDetails,
-        getDistrictType, countDistricts, getCityDistrictCount, getBuildCost, getColorIncome, getResourceCardCount, getGreatWallCount, canAddDistrict,
+        getStartingResources, getStartingRequirements, getBalancedStartingPlan, balancedDealError, createDraftStore,
+        calculateDistrictScore, calculateDistrictScoreDetails, getPlayerScoreDetails, getGameEndReason,
+        getDistrictType, countDistricts, getCityDistrictCount, getBuildCost, getCharacterBuildRestriction, hasUnlimitedColorBuild, getDistrictIncome, getColorIncome, getResourceCardCount, getGreatWallCount, canAddDistrict,
+        getKeepProtection, getStrategistTarget, getRestorationReason,
         parseSetup, serializeSetup, getDefaultSetup, getDeckSummary, getCitySize, getStartErrors, getCreatorErrors
     };
 }));

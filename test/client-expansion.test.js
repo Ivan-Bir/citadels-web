@@ -29,17 +29,18 @@ function gameClient(state, connect = false, environment = {}) {
     return {game, emitted, handlers, alerts};
 }
 
-function previewClient() {
+function previewClient({width = 1200, ownHand = false} = {}) {
     const events = () => {
         const listeners = new Map();
         return {addEventListener(name, callback) {listeners.set(name, callback);},
             removeEventListener(name) {listeners.delete(name);},
             fire(name, event = {}) {if (listeners.has(name)) listeners.get(name)(event);}};
     };
-    const window = Object.assign(events(), {innerWidth: 1200});
+    const window = Object.assign(events(), {innerWidth: width});
     const document = Object.assign(events(), {hidden: false});
     const timers = new Set(), classes = new Set();
     const node = Object.assign(events(), {isConnected: true, dataset: {}, querySelector() {return null;},
+        matches(selector) {return ownHand && selector === ".control-section:has(.choose-card) .hand-section .card-item";},
         classList: {add: value => classes.add(value), remove: value => classes.delete(value), contains: value => classes.has(value)},
         setPointerCapture() {}, hasPointerCapture() {return false;}, closest() {return node;}});
     const {game} = gameClient({}, false, {window, document,
@@ -48,6 +49,27 @@ function previewClient() {
         clientX: 10, clientY: 10, detail: 1, stopPropagation() {}, preventDefault() {}};
     return {game, node, event, window, document, timers, hold() {for (const callback of [...timers]) callback();}};
 }
+
+test("leaving a seat clears its private hand before either spectator update can render", () => {
+    for (const publicFirst of [true, false]) {
+        const {game, handlers} = gameClient({
+            userAction: "museum", districtSource: 0,
+            player: {action: null, hand: [{type: "quarry", kind: 9, cost: 5}], character: ["4_1"]}
+        }, true);
+        const leave = () => handlers.state({phase: 2, currentPlayer: 0, playerSlots: [null, "other"]});
+        const clear = () => handlers["player-state"]({});
+        (publicFirst ? leave : clear)();
+        assert.equal(game.state.player, null);
+        assert.equal(game.state.userAction, null);
+        (publicFirst ? clear : leave)();
+        assert.equal(game.state.userSlot, -1);
+        handlers["player-state"]({hand: [{type: "temple"}]});
+        assert.equal(game.state.player, null);
+        handlers.state({phase: 2, currentPlayer: 0, playerSlots: ["other", "host"]});
+        handlers["player-state"]({hand: [{type: "church"}]});
+        assert.equal(game.state.player.hand[0].type, "church");
+    }
+});
 
 test("loupe preview lasts only while pressed and release never selects the card", () => {
     const {game, node, event, window} = previewClient();
@@ -84,6 +106,41 @@ test("holding a card previews it, while cancellation and unmount clear pending g
     }
 });
 
+test("mobile own-hand fan supports hold preview without selecting a card", () => {
+    const x = previewClient({width: 600, ownHand: true});
+    x.event.pointerType = "touch";
+    x.game.handleCardPress(x.event);
+    x.hold();
+    assert.equal(x.node.classList.contains("zoomed"), true);
+    x.window.fire("pointerup", {pointerId: 1});
+    assert.equal(x.node.classList.contains("zoomed"), false);
+    let selected = false;
+    x.game.handleCardClick(x.event, () => {selected = true;});
+    assert.equal(selected, false);
+});
+
+test("moving a mobile own-hand press cancels its pending preview", () => {
+    const x = previewClient({width: 600, ownHand: true});
+    x.event.pointerType = "touch";
+    x.game.handleCardPress(x.event);
+    x.window.fire("pointermove", {pointerId: 1, clientX: 19, clientY: 10});
+    assert.equal(x.timers.size, 0);
+    x.hold();
+    assert.equal(x.node.classList.contains("zoomed"), false);
+});
+
+test("other mobile cards retain loupe preview without starting a hold", () => {
+    const x = previewClient({width: 600});
+    x.event.pointerType = "touch";
+    x.game.handleCardPress(x.event);
+    assert.equal(x.timers.size, 0);
+    x.hold();
+    assert.equal(x.node.classList.contains("zoomed"), false);
+    x.game.handleCardZoomClick(x.event);
+    assert.equal(x.node.classList.contains("zoomed"), true);
+    x.game.handleBodyRelease();
+});
+
 test("Judicial Chamber explains a blocked hand click without blocking Museum selection", () => {
     const {game, emitted, alerts} = gameClient({buildingBan: true, playerGold: {0: 10},
         player: {action: null, hand: [{type: "temple", cost: 1, kind: 5}]},
@@ -95,6 +152,18 @@ test("Judicial Chamber explains a blocked hand click without blocking Museum sel
     game.handleClickHandCard(0);
     assert.deepEqual(emitted, [["museum-action", 0, 1]]);
     assert.equal(alerts.length, 1);
+});
+
+test("Warlord destroys an available Chamber in one click during an active ban", () => {
+    const chamber = {type: "judicial_chamber", cost: 3, instanceId: "district-12"};
+    const {game, emitted, alerts} = gameClient({buildingBan: true, player: {action: "warlord-action"},
+        playerGold: {0: 1}, playerDistricts: {0: [], 1: [chamber]}});
+    game.handleClickBuilding(1, 0);
+    assert.deepEqual(emitted, []);
+    game.state.playerGold[0] = 2;
+    game.handleClickBuilding(1, 0);
+    assert.deepEqual(emitted, [["destroy", 1, 0]]);
+    assert.deepEqual(alerts, []);
 });
 
 test("Mirror targets explain each prohibition and reject the same targets on click", () => {
@@ -111,8 +180,8 @@ test("Mirror targets explain each prohibition and reject the same targets on cli
         game.handleClickBuilding(slot, index);
         assert.deepEqual(emitted, []);
     }
-    game.state.playerDistricts[0] = Array.from({length: 5}, () => ({type: "tavern"}));
-    assert.equal(game.getMirrorTargetStatus(1, 2).reason, "Монумент нельзя построить как последний квартал");
+    game.state.playerDistricts[0] = Array.from({length: 6}, () => ({type: "tavern"}));
+    assert.equal(game.getMirrorTargetStatus(1, 2).available, true);
     game.state.playerDistricts[0] = [];
     game.state.buildingBan = true;
     assert.equal(game.getMirrorTargetStatus(1, 1).reason, "Строительство запрещено Судейской палатой");
@@ -181,11 +250,9 @@ test("hand hints distinguish response waits, role bans and card-specific constru
     game.state.buildDistricts = 1;
     game.state.player.hand[0] = {type: "secret_vault", cost: 0, kind: 9};
     assert.equal(game.getHandBuildHint(0), "Тайное убежище нельзя построить");
-    game.state.player.hand[0] = {type: "monument", cost: 4, kind: 9};
-    game.state.playerDistricts[0] = Array.from({length: 5}, () => ({type: "tavern"}));
-    assert.equal(game.getHandBuildHint(0), "Монумент нельзя построить как последний квартал");
-    game.state.playerDistricts[0][0] = {type: "catacombs"};
-    assert.equal(game.getHandBuildHint(0), "Стоимость постройки: 4");
+    game.state.player.hand[0] = {type: "monument", cost: 5, kind: 9};
+    game.state.playerDistricts[0] = Array.from({length: 6}, () => ({type: "tavern"}));
+    assert.equal(game.getHandBuildHint(0), "Стоимость постройки: 5");
 });
 
 test("hand hints consider free replacements and quote the explicitly selected replacement", () => {
@@ -195,10 +262,10 @@ test("hand hints consider free replacements and quote the explicitly selected re
     game.setUserAction("necropolis", {buildTarget: 0});
     assert.equal(game.getHandBuildHint(0), "Стоимость постройки: 0");
     game.handleStopUserAction();
-    game.state.player.hand[0] = {type: "monument", cost: 4, kind: 9};
+    game.state.player.hand[0] = {type: "monument", cost: 5, kind: 9};
     game.state.playerDistricts[0] = [{type: "framework", kind: 9}, ...Array.from({length: 4}, () => ({type: "tavern"}))];
-    assert.equal(game.getHandBuildHint(0), "Стоимость постройки: 4");
-    assert.equal(game.getHandBuildStatus(0, {goldOnly: true}).reason, "Монумент нельзя построить как последний квартал");
+    assert.equal(game.getHandBuildHint(0), "Стоимость постройки: 5");
+    assert.equal(game.getHandBuildStatus(0, {goldOnly: true}).reason, "Недостаточно золота");
     assert.equal(game.getHandBuildStatus(0, {frameworkIndex: 0}).cost, 0);
     assert.equal(game.getHandBuildStatus(0, {frameworkIndex: 0}).reason, null);
     game.setUserAction("framework", {districtSource: 0});
@@ -235,6 +302,27 @@ test("hand hints account for card payment and require an active Cardinal with a 
     assert.equal(cardinal.getHandBuildHint(0), "Недостаточно золота");
 });
 
+test("Shaman blocks a colorless hand card and Mirror copy with an explanation", () => {
+    const bridge = {type: "stone_bridge", cost: 3, kind: 0};
+    const {game, emitted} = gameClient({
+        currentCharacter: "4_1", playerGold: {0: 6},
+        player: {action: null, shamanForbiddenKind: 0,
+            hand: [bridge, {type: "mirror_hall", cost: 6, kind: 9}]},
+        playerDistricts: {0: [], 1: [bridge]}
+    });
+    assert.match(game.getHandBuildStatus(0).reason, /Шаман/);
+    assert.match(game.getHandBuildHint(0), /Шаман/);
+    assert.equal(game.isHandBuildTargetBlocked(0), true);
+    game.handleClickHandCard(0);
+    assert.deepEqual(emitted, []);
+    game.handleClickHandCard(1);
+    assert.equal(game.canBuildMirrorItself(), true);
+    assert.equal(game.getMirrorTargetStatus(1, 0).available, false);
+    assert.match(game.getMirrorTargetStatus(1, 0).reason, /Шаман/);
+    game.handleClickBuilding(1, 0);
+    assert.deepEqual(emitted, []);
+});
+
 test("Mirror hand hints test copied district restrictions but retain the Mirror payment", () => {
     const {game} = gameClient({playerGold: {0: 6}, player: {action: null, hand: [{type: "mirror_hall", cost: 6, kind: 9}]}, playerDistricts: {0: [{type: "mirror_hall", kind: 9}], 1: [{type: "temple", kind: 5, cost: 1}]}});
     assert.equal(game.getHandBuildHint(0), "Стоимость постройки: 6");
@@ -255,6 +343,27 @@ test("Mirror hand hints test copied district restrictions but retain the Mirror 
     assert.equal(game.getHandBuildHint(0), "Стоимость постройки: 6");
     game.state.buildDistricts = -1;
     assert.equal(game.getHandBuildHint(0), "Этот персонаж не может строить кварталы");
+});
+
+test("Vizier offers noble cards and Mirror copies after its ordinary build, including free Framework copies", () => {
+    const {game} = gameClient({currentCharacter: "4_4", buildDistricts: 0, playerGold: {0: 6},
+        player: {action: null, hand: [{type: "palace", cost: 5}, {type: "mirror_hall", kind: 9, cost: 6}]},
+        playerDistricts: {0: [], 1: [{type: "manor", kind: 4, cost: 3}, {type: "market", kind: 6, cost: 2}]}});
+    assert.equal(game.getHandBuildStatus(0).reason, null);
+    game.handleClickHandCard(1);
+    assert.equal(game.canCopyMirrorTarget(1, 0), true);
+    assert.equal(game.canCopyMirrorTarget(1, 1), false);
+    game.handleStopUserAction();
+    game.state.playerGold[0] = 0;
+    assert.equal(game.getHandBuildStatus(0).reason, "Недостаточно золота");
+    game.state.playerDistricts[0] = [{type: "framework", kind: 9, cost: 3}];
+    game.handleDistrictAction("framework", 0);
+    game.handleClickHandCard(1);
+    assert.equal(game.getMirrorTargetStatus(1, 0).reason, null);
+    assert.equal(game.getMirrorTargetStatus(1, 0).cost, 0);
+    assert.equal(game.canCopyMirrorTarget(1, 1), false);
+    game.state.player.shamanForbiddenKind = 4;
+    assert.match(game.getMirrorTargetStatus(1, 0).reason, /Шаман/);
 });
 
 test("reading hand construction hints preserves Museum, Laboratory, Seer and Cardinal card selection", () => {
@@ -299,6 +408,33 @@ test("Mirror Hall lets the player cancel, build without copying, or select a for
     assert.deepEqual(emitted[1], ["build-mirror", 0]);
 });
 
+test("Framework and Restorer wait for the Mirror choice and cancel a stale replacement", () => {
+    for (const restore of [false, true]) {
+        const {game, handlers, emitted} = gameClient({stateRevision: 21, currentCharacter: restore ? "9_4" : "5_3",
+            buildDistricts: restore ? -1 : 1, playerGold: {0: 0, 1: 8}, playerSlots: ["host", "other"],
+            player: {action: restore ? "restorer-action" : "cardinal-action", shamanForbiddenKind: 9,
+                hand: [{type: "mirror_hall", kind: 9, cost: 6}]},
+            playerDistricts: {0: [{type: restore ? "palace" : "framework", cost: 5}], 1: [{type: "temple", cost: 1, kind: 5}]}}, true);
+        const open = () => {
+            if (restore) game.handleClickBuilding(0, 0);
+            else game.handleDistrictAction("framework", 0);
+            game.handleClickHandCard(0);
+            assert.equal(game.state.userAction, "mirror_hall");
+        };
+        open();
+        assert.equal(game.canBuildMirrorItself(), false);
+        assert.equal(game.getMirrorTargetStatus(1, 0).cost, 0);
+        game.handleStopUserAction();
+        open();
+        handlers.state({phase: 2, currentPlayer: 0, playerSlots: game.state.playerSlots, stateRevision: 22});
+        assert.equal(game.state.userAction, null);
+        assert.deepEqual(emitted, []);
+        open();
+        game.handleClickBuilding(1, 0);
+        assert.deepEqual(emitted, [[restore ? "restore-district" : "framework-action", 0, 0, 22, 1, 0]]);
+    }
+});
+
 test("Tower peek is read-only: selecting a visible card cannot take it, and closing uses its own event", () => {
     const {game, emitted} = gameClient({phase: 3, player: {action: "district-peek", hand: [], choose: [{type: "manor"}]}});
     game.handleTakeCard(0);
@@ -324,6 +460,29 @@ test("Marshal respects the repeat limit without treating Quarry as a transfer ex
     game.state.playerDistricts[0].shift();
     game.handleClickBuilding(1, 0);
     assert.deepEqual(emitted, [["seize-district", 1, 0]]);
+});
+
+test("a Diplomat can select either Keep first but cannot select protected cards on either side", () => {
+    for (const first of [0, 1]) {
+        const cards = ids => ids.map(type => ({type, cost: setup.districts[type].cost}));
+        const {game, emitted} = gameClient({player: {action: "diplomat-action", hand: []}, playerGold: {0: 9}, citySize: 7,
+            playerDistricts: {0: cards(["market", "keep", "catacombs"]), 1: cards(["monument", "keep", "temple"])}});
+        for (const slot of [first, 1 - first]) {
+            for (const neighbor of [0, 2]) {
+                assert.match(game.getRankEightTarget(slot, neighbor).reason, /соседним Фортом/);
+                game.handleClickBuilding(slot, neighbor);
+                assert.deepEqual(Array.from(game.state.cardChosen), slot === first ? [] : [first, 1]);
+            }
+            assert.equal(game.getRankEightTarget(slot, 1).available, true);
+            game.handleClickBuilding(slot, 1);
+        }
+        assert.deepEqual(emitted, [["exchange-districts", 1, 1, 1]]);
+    }
+});
+
+test("Keep protection stops at the city edge and leaves adjacent Keeps vulnerable", () => {
+    const city = ["keep", "keep", "monument", "market"].map(type => ({type}));
+    assert.deepEqual(city.map((_, index) => Boolean(setup.getKeepProtection(city, index))), [false, false, true, false]);
 });
 
 test("Diplomat requires its completed-city flag and includes both Great Walls in the exchange payment", () => {
@@ -391,7 +550,9 @@ test("the second Necropolis and Den of Thieves keep their hand index for gold an
 });
 
 test("district actions wait for Witch, Blackmailer and an out-of-turn Emperor response", () => {
-    const blocked = [{witched: "4_1", witchedstate: 2}, {blackmailed: ["4_1"]}, {player: {action: "emperor-nores-action", hand: []}}, {player: {action: "blackmailed-response", hand: []}}];
+    const blocked = [{currentCharacter: "1_2", player: {action: "witch-action", hand: []}},
+        {currentCharacter: "1_2", witched: "4_1", witchedstate: 2}, {witched: "4_1", witchedstate: 2},
+        {blackmailed: ["4_1"]}, {player: {action: "emperor-nores-action", hand: []}}, {player: {action: "blackmailed-response", hand: []}}];
     for (const change of blocked) {
         const {game, emitted} = gameClient(Object.assign({currentCharacter: "4_1", player: {action: null, hand: []}}, change));
         game.handleDistrictAction("divination_tower", 0);
@@ -439,6 +600,35 @@ test("Diplomat clicking the first selected district again clears selection witho
     }
 });
 
+test("a Diplomat drops a retired seat's district and ignores clicks from the old table", () => {
+    const own = [{type: "tavern", cost: 1}], other = [{type: "market", cost: 2}];
+    const table = {phase: 2, currentPlayer: 0, playerSlots: ["host", null, "guest"],
+        playerCharacter: {0: ["8_2"], 1: [0], 2: [0]}, playerDistricts: {0: own, 1: other, 2: other}};
+    const retired = {...table, playerDistricts: {0: own, 2: other}, playerCharacter: {0: ["8_2"], 2: [0]}};
+    const {game, handlers, emitted} = gameClient({...table, player: {action: "diplomat-action", hand: []},
+        playerGold: {0: 5}}, true);
+    game.handleClickBuilding(1, 0);
+    handlers.state(table);
+    assert.deepEqual(Array.from(game.state.cardChosen), [1, 0], "the empty seat is still participating");
+
+    // Keep the old render while the removal has already arrived on the socket.
+    const updates = [], apply = game.setState.bind(game);
+    game.setState = change => updates.push(change);
+    handlers.state(retired);
+    game.handleClickBuilding(0, 0);
+    assert.deepEqual(emitted, []);
+    assert.deepEqual(Array.from(updates[0].cardChosen), []);
+    game.setState = apply;
+    updates.forEach(apply);
+    game.handleClickBuilding(1, 0);
+    assert.deepEqual(Array.from(game.state.cardChosen), [], "a stale click cannot select a missing district");
+    game.handleClickBuilding(0, 0);
+    game.handleClickBuilding(1, 0);
+    assert.deepEqual(emitted, [], "the removed district cannot be the second side either");
+    game.handleClickBuilding(2, 0);
+    assert.deepEqual(emitted, [["exchange-districts", 0, 2, 0]]);
+});
+
 test("Mirror Hall clicking its hand card again cancels copying without building", () => {
     const {game, emitted} = gameClient({player: {hand: [{type: "mirror_hall", cost: 6, kind: 9}]}});
     game.handleClickHandCard(0);
@@ -480,6 +670,8 @@ test("final city display supports multiple Vaults and does not duplicate older d
     game.state.phase = 0;
     game.state.winnerPlayer = null;
     assert.equal(game.getDisplayedDistricts(0).length, 1);
+    game.state.gameEndReason = "aborted";
+    assert.deepEqual(Array.from(game.getDisplayedDistricts(0), card => card.type), ["temple", "secret_vault", "secret_vault"]);
 });
 
 test("legacy final city display uses the public scored Vault bonus without reading private hand identities", () => {
@@ -653,4 +845,124 @@ test("Diplomat hints distinguish the first choice, the second choice and cancell
         assert.equal(game.getRankEightTarget(slot, 0).details, "Выберите первую сторону обмена");
         assert.deepEqual(emitted, []);
     }
+});
+
+test("Strategist previews the bank compensation, required reserve and retained discount, with Bishop protection under Witch control", () => {
+    const {game, emitted} = gameClient({stateRevision: 17, currentCharacter: "8_4", citySize: 7,
+        player: {action: "strategist-action", hand: []}, playerCharacter: {0: ["8_4"], 1: ["1_2"], 2: ["5_1"]},
+        playerGold: {0: 5}, playerDistricts: {0: [], 1: [{type: "temple", cost: 1}], 2: [{type: "market", cost: 2, buildDiscount: 2}, {type: "great_wall", cost: 6}]},
+        witched: "5_1", witchedstate: 1});
+    assert.match(game.getRankEightTarget(1, 0).reason, /Епископ/);
+    assert.equal(game.getRankEightTarget(2, 0).reserve, 5);
+    assert.equal(game.getRankEightTarget(2, 0).compensation, 2);
+    assert.match(game.getRankEightTarget(2, 0).details, /скидка.*2/i);
+    assert.equal(game.getRankEightTarget(1, 0).details, null);
+    game.state.playerDistricts[1][0].buildDiscount = 0;
+    assert.equal(game.getRankEightTarget(1, 0).details, null);
+    game.handleClickBuilding(1, 0);
+    assert.deepEqual(emitted, []);
+    game.handleClickBuilding(2, 0);
+    assert.deepEqual(emitted, [["strategist-return", 2, 0, 17]]);
+});
+
+test("Restorer selects a city district first, sees only legal replacements and loses a stale selection", () => {
+    const {game, emitted, handlers} = gameClient({stateRevision: 12, currentCharacter: "9_4", buildDistricts: -1,
+        userSlot: 0, currentPlayer: 0, playerSlots: ["host", "other"], playerGold: {0: 0},
+        player: {action: "restorer-action", shamanForbiddenKind: 5, hand: ["temple", "secret_vault", "market"].map(type => ({type, cost: setup.districts[type].cost}))},
+        playerDistricts: {0: [{type: "catacombs", cost: 2}], 1: [{type: "tavern", cost: 1}]}}, true);
+    game.handleClickBuilding(1, 0);
+    assert.equal(game.state.userAction, null);
+    game.handleClickBuilding(0, 0);
+    assert.match(game.getHandBuildHint(0), /Шаман/);
+    assert.match(game.getHandBuildHint(1), /убежище/i);
+    assert.match(game.getHandBuildHint(2), /0.*1/);
+    game.handleClickBuilding(0, 0);
+    assert.equal(game.state.userAction, null);
+    game.handleClickBuilding(0, 0);
+    game.handleClickHandCard(0);
+    assert.deepEqual(emitted, []);
+    handlers.state({stateRevision: 13, currentPlayer: 0, playerSlots: ["host", "other"], phase: 2});
+    assert.equal(game.state.userAction, null);
+    game.handleClickBuilding(0, 0);
+    game.handleClickHandCard(2);
+    assert.deepEqual(emitted, [["restore-district", 0, 2, 13]]);
+});
+
+test("Restorer's hand and copy choices use the incoming discounted price against the outgoing nominal", () => {
+    const {game, emitted} = gameClient({stateRevision: 9, currentCharacter: "9_4", buildDistricts: -1, playerGold: {0: 0},
+        player: {action: "restorer-action", hand: [{type: "mirror_hall", cost: 6, kind: 9, buildDiscount: 1}]},
+        playerDistricts: {0: [{type: "market", cost: 2}], 1: [{type: "cathedral", cost: 5, kind: 5}]}});
+    assert.equal(game.getRestorerTarget(0, 0).available, true);
+    game.handleClickBuilding(0, 0);
+    assert.equal(game.isHandBuildTargetBlocked(0), false);
+    game.handleClickHandCard(0);
+    assert.equal(game.canCopyMirrorTarget(1, 0), true);
+    game.handleClickBuilding(1, 0);
+    assert.deepEqual(emitted, [["restore-district", 0, 0, 9, 1, 0]]);
+    game.state.player.hand[0].buildDiscount = 0;
+    assert.equal(game.getRestorerTarget(0, 0).available, false);
+});
+
+test("Bandit sends eligible role selections and leaves public placement to the server", () => {
+    const {game, emitted, handlers} = gameClient({currentCharacter: "2_4", turnId: 2, banditMarks: {},
+        characterInGame: ["1_2", "2_4", "3_4", "4_4", "5_4", "6_4"], characterFace: ["6_4"],
+        assassined: "5_4", witched: "4_4", playerSlots: ["host", "other"], player: {action: "bandit-action", hand: []}}, true);
+    for (const role of ["1_2", "6_4", "5_4"]) game.handleActionRank2(role);
+    game.handleActionRank2("4_4");
+    assert.deepEqual(emitted, [["bandit-mark", 2, "select", "4_4"]]);
+    handlers["player-state"]({action: "bandit-action", banditDraft: "4_4", hand: []});
+    assert.deepEqual(game.state.banditMarks, {});
+    game.handleActionRank2("3_4");
+    assert.deepEqual(emitted, [["bandit-mark", 2, "select", "4_4"], ["bandit-mark", 2, "select", "3_4"]]);
+});
+
+test("the Puppeteer can swap and predict a vacant seat with a role, but cannot target a removed seat", () => {
+    const {game, handlers, emitted} = gameClient({currentCharacter: "1_4", turnId: 1,
+        playerSlots: ["host", "a", null, null], playerCharacter: {0: ["1_4"], 1: [0], 2: [0]},
+        characterInGame: ["1_4", "4_1"],
+        player: {action: "puppeteer-action", hand: []}}, true);
+    assert.equal(game.isPuppeteerTarget(2), true);
+    assert.equal(game.isPuppeteerTarget(3), false);
+    game.handlePuppeteerTarget(2);
+    handlers.state({phase: 2, currentPlayer: 0, playerSlots: game.state.playerSlots, playerCharacter: {0: ["1_4"], 1: [0]}});
+    assert.equal(game.state.puppeteerTarget, null);
+    assert.equal(game.isPuppeteerTarget(1), false);
+    handlers.state({phase: 2, currentPlayer: 0, playerSlots: game.state.playerSlots, playerCharacter: {0: ["1_4"], 1: [0], 2: [0]}});
+    game.handlePuppeteerTarget(1);
+    game.handlePuppeteerTarget(2);
+    handlers.state({phase: 2, currentPlayer: 0, playerSlots: game.state.playerSlots, puppeteerMarks: [{slot: 1}, {slot: 2}]});
+    handlers["player-state"]({action: "puppeteer-predict", hand: []});
+    game.handlePuppeteerPrediction(2);
+    game.handlePuppeteerGuess("4_1");
+    assert.deepEqual(emitted, [["puppeteer-swap", 1, [1, 2]], ["puppeteer-guess", 1, 2, "4_1"]]);
+});
+
+test("Puppeteer swaps on the second seat click and predicts separately at either marked seat", () => {
+    const {game, emitted, handlers} = gameClient({currentCharacter: "1_4", turnId: 1,
+        playerSlots: ["host", "a", "b", null], characterInGame: ["1_4", "8_2"],
+        playerCharacter: {0: ["1_4"], 1: [0], 2: [0]},
+        player: {action: "puppeteer-action", hand: []}}, true);
+    game.handlePuppeteerTarget(0);
+    game.handlePuppeteerTarget(3);
+    assert.equal(game.state.puppeteerTarget, null);
+    game.handlePuppeteerTarget(1);
+    game.handlePuppeteerGuess("8_2");
+    assert.deepEqual(emitted, []);
+    handlers.state({phase: 2, currentPlayer: 0, playerSlots: ["host", "c", "b", null]});
+    assert.equal(game.state.puppeteerTarget, null);
+    game.handlePuppeteerTarget(2);
+    game.handlePuppeteerTarget(1);
+    assert.deepEqual(emitted, [["puppeteer-swap", 1, [2, 1]]]);
+    handlers.state({phase: 2, currentPlayer: 0, playerSlots: ["host", "c", "b", null], puppeteerMarks: [{slot: 2}, {slot: 1}]});
+    handlers["player-state"]({action: "puppeteer-predict", hand: []});
+    game.handlePuppeteerPrediction(1);
+    game.handlePuppeteerGuess("1_4");
+    assert.equal(emitted.length, 1);
+    game.handlePuppeteerGuess("8_2");
+    handlers.state({phase: 2, currentPlayer: 0, playerSlots: ["host", "c", "b", null], puppeteerMarks: [{slot: 2}, {slot: 1, predicted: true}]});
+    game.handlePuppeteerPrediction(1);
+    assert.equal(game.state.userAction, null);
+    game.handlePuppeteerPrediction(2);
+    game.handlePuppeteerGuess("8_2");
+    assert.deepEqual(emitted, [["puppeteer-swap", 1, [2, 1]], ["puppeteer-guess", 1, 1, "8_2"], ["puppeteer-guess", 1, 2, "8_2"]]);
 });

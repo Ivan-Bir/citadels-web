@@ -10,12 +10,12 @@ const shuffle = array => {
 };
 
 const createDeck = (players, districtsFilter, onlyFilter, basicCounts) => {
-    const selected = new Set(setup.normalizeUniqueDistricts(districtsFilter, players));
+    const selected = setup.normalizeUniqueDistricts(districtsFilter, players);
     const counts = setup.normalizeBasicCounts(onlyFilter ? {} : basicCounts);
     const deck = [];
     Object.keys(districts).forEach(key => {
         const district = districts[key];
-        const quantity = district.type === 9 ? Number(selected.has(key)) : counts[key];
+        const quantity = district.type === 9 ? (selected[key] || 0) : counts[key];
         for (let i = 0; i < quantity; i++)
             deck.push({type: key, cost: district.cost, kind: district.type});
     });
@@ -43,6 +43,51 @@ const drawDistrictCards = (state, count) => {
     return drawn;
 };
 
+const drawCollectorCards = (state, basis, {specialOnly = false} = {}) => {
+    const missing = new Set([4, 5, 6, 8, 9]);
+    for (const card of basis) missing.delete(setup.getDistrictType(card));
+    const drawn = [];
+    const searchDeck = () => {
+        const missingBeforeSearch = new Set(missing);
+        while (drawn.length < 2) {
+            let index = state.districtDeck.findIndex(card => {
+                const kind = setup.getDistrictType(card);
+                if (specialOnly) return kind === 9;
+                if (missing.size) return missing.has(kind);
+                return !drawn.length || kind !== setup.getDistrictType(drawn[0]);
+            });
+            // Exhaust suitable cards from this deck before shuffling the discard.
+            if (index < 0 && !specialOnly) index = state.districtDeck.findIndex(card => !missing.size || missingBeforeSearch.has(setup.getDistrictType(card)));
+            if (index < 0) break;
+            const [card] = state.districtDeck.splice(index, 1);
+            drawn.push(card);
+            missing.delete(setup.getDistrictType(card));
+        }
+    };
+    searchDeck();
+    if (drawn.length < 2 && state.districtDiscard.length) {
+        state.districtDeck.push(...shuffle(state.districtDiscard.splice(0)));
+        searchDeck();
+    }
+    return drawn;
+};
+
+const pickBalancedHands = (deck, players, starting, firstCrownIndex) => {
+    const byKind = {};
+    for (const card of deck) (byKind[card.kind] ||= []).push(card);
+    const counts = Object.fromEntries(Object.entries(byKind).map(([kind, pile]) => [kind, pile.length]));
+    const plan = setup.getBalancedStartingPlan(counts, players, starting, firstCrownIndex, shuffle);
+    if (!plan) throw new Error(setup.balancedDealError);
+    Object.values(byKind).forEach(shuffle);
+    return plan.map(quotas => {
+        const hand = [];
+        for (const [kind, count] of Object.entries(quotas)) {
+            for (let i = 0; i < count; i++) hand.push(byKind[kind].pop());
+        }
+        return shuffle(hand);
+    });
+};
+
 const dealStartingHands = (deck, players, starting, firstCrownIndex = 0) => {
     starting = setup.normalizeStarting(starting);
     const {handSize, minUnique, exactUnique, firstCrownReduction} = starting;
@@ -56,16 +101,21 @@ const dealStartingHands = (deck, players, starting, firstCrownIndex = 0) => {
         throw new Error("Недостаточно карт для стартовой раздачи.");
     if (exactUnique && required.basic > deck.length - specials.length)
         throw new Error("Недостаточно базовых кварталов для фиксированного числа особых.");
-    shuffle(specials);
-    const hands = Array.from({length: players}, () => specials.splice(0, minUnique));
+    let hands;
+    if (starting.balanced) {
+        hands = pickBalancedHands(deck, players, starting, firstCrownIndex);
+    } else {
+        shuffle(specials);
+        hands = Array.from({length: players}, () => specials.splice(0, minUnique));
+        const guaranteed = new Set(hands.flat());
+        const remaining = deck.filter(card => !guaranteed.has(card) && (!exactUnique || card.kind !== 9));
+        hands.forEach((hand, index) => {
+            const size = handSize - (index === firstCrownIndex ? firstCrownReduction.cards : 0);
+            hand.push(...remaining.splice(0, size - minUnique));
+            shuffle(hand);
+        });
+    }
     const reserved = new Set(hands.flat());
-    const remaining = deck.filter(card => !reserved.has(card) && (!exactUnique || card.kind !== 9));
-    hands.forEach((hand, index) => {
-        const size = handSize - (index === firstCrownIndex ? firstCrownReduction.cards : 0);
-        hand.push(...remaining.splice(0, size - minUnique));
-        hand.forEach(card => reserved.add(card));
-        shuffle(hand);
-    });
     for (let i = deck.length - 1; i >= 0; i--)
         if (reserved.has(deck[i])) deck.splice(i, 1);
     return hands;
@@ -75,7 +125,7 @@ const dealStartingHands = (deck, players, starting, firstCrownIndex = 0) => {
 const takeRandomCharacters = (deck, count, excluded = [], protectCrown = false) => {
     if (!Number.isSafeInteger(count) || count < 0)
         throw new Error("Неверное количество случайно сбрасываемых персонажей.");
-    const candidates = deck.filter(id => !excluded.includes(id) && (!protectCrown || !["4_1", "4_2", "4_3"].includes(id)));
+    const candidates = deck.filter(id => !excluded.includes(id) && (!protectCrown || !id.startsWith("4_")));
     if (candidates.length < count)
         throw new Error("Недостаточно персонажей для случайного сброса без повторений.");
     const selected = shuffle(candidates).slice(0, count);
@@ -84,4 +134,4 @@ const takeRandomCharacters = (deck, count, excluded = [], protectCrown = false) 
 };
 
 module.exports = {districts, shuffle, createDeck, getUniqueDistricts,
-    discardDistrictCards, drawDistrictCards, dealStartingHands, takeRandomCharacters};
+    discardDistrictCards, drawDistrictCards, drawCollectorCards, dealStartingHands, takeRandomCharacters};

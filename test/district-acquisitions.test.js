@@ -22,6 +22,141 @@ function actingRoom(action, rules = {}) {
 }
 const snapshot = game => JSON.stringify(game.getSnapshot());
 
+test("all four rank-eight roles can target the Keep and cannot target either neighbor", () => {
+    for (const [role, action, event] of [
+        ["8_1", "warlord-action", "destroy"], ["8_2", "diplomat-action", "exchange-districts"],
+        ["8_3", "marshal-action", "seize-district"], ["8_4", "strategist-action", "strategist-return"]
+    ]) {
+        const {game} = actingRoom(action);
+        const city = ["market", "keep", "temple", "tavern"].map(district);
+        game.room.currentCharacter = role;
+        game.room.playerDistricts[0] = [district("church"), district("manor")];
+        game.room.playerDistricts[1] = city;
+        const target = index => {
+            const args = event === "exchange-districts" ? [1, 1, index] : [1, index];
+            if (event === "strategist-return") args.push(game.room.stateRevision);
+            game.userEvent("host", event, args);
+        };
+        const before = snapshot(game);
+        for (const index of [0, 2]) {
+            target(index);
+            assert.equal(snapshot(game), before, role + " targeted neighbor " + index);
+            assert.equal(game.room.rankEightAction, null);
+        }
+        target(1);
+        assert.equal(game.state.players[0].action, null, role);
+        assert.ok(!city.some(card => card.type === "keep"), role);
+        assert.ok(city.every((_, index) => !setup.getKeepProtection(city, index)), role);
+        if (event === "exchange-districts" || event === "seize-district") {
+            const destination = game.room.playerDistricts[0];
+            const index = destination.findIndex(card => card.type === "keep");
+            assert.ok(index > 0, role);
+            assert.ok(setup.getKeepProtection(destination, index - 1), role);
+        }
+        game.clearTurnTimer();
+    }
+});
+
+test("the Diplomat cannot offer either neighbor of their own Keep", () => {
+    const {game} = actingRoom("diplomat-action");
+    game.room.playerDistricts[0] = ["market", "keep", "temple", "manor"].map(district);
+    game.room.playerDistricts[1] = [district("church")];
+    const before = snapshot(game);
+    for (const index of [0, 2]) {
+        game.userEvent("host", "exchange-districts", [index, 1, 0]);
+        assert.equal(snapshot(game), before);
+    }
+    game.userEvent("host", "exchange-districts", [3, 1, 0]);
+    assert.equal(game.room.playerDistricts[1][0].type, "manor");
+    game.clearTurnTimer();
+});
+
+test("the Marshal can seize the Judicial Chamber during its building ban once it is unprotected", () => {
+    const {game} = actingRoom("marshal-action");
+    game.room.currentCharacter = "8_3";
+    game.room.buildingBan = true;
+    const chamber = {...district("judicial_chamber"), judicialUsed: true, instanceId: "district-99"};
+    game.state.pendingBuildingBans = [{ownerSlot: 1, sourceId: chamber.instanceId, round: game.room.roundNumber}];
+    game.room.playerDistricts[1] = [district("keep"), chamber];
+    const before = snapshot(game);
+    game.userEvent("host", "seize-district", [1, 1]);
+    assert.equal(snapshot(game), before);
+    game.room.playerDistricts[1].shift();
+    game.userEvent("host", "seize-district", [1, 0]);
+    assert.equal(game.room.playerDistricts[0][0].type, "judicial_chamber");
+    assert.equal(game.room.playerGold[0], 17);
+    assert.equal(game.room.playerGold[1], 23);
+    assert.equal(game.room.buildingBan, true);
+    game.clearTurnTimer();
+});
+
+test("rank eight publishes only the affected public positions once per successful action", () => {
+    for (const [role, action, event, type, from, to] of [
+        ["8_1", "warlord-action", "destroy", "destroy", [[1, 1]], [null]],
+        ["8_2", "diplomat-action", "exchange-districts", "exchange", [[0, 0], [1, 1]], [[1, 1], [0, 0]]],
+        ["8_3", "marshal-action", "seize-district", "seize", [[1, 1]], [[0, 1]]],
+        ["8_4", "strategist-action", "strategist-return", "return", [[1, 1]], [[1]]]
+    ]) {
+        const {game, messages} = actingRoom(action);
+        game.room.currentCharacter = role;
+        game.room.playerDistricts[0] = [district("market")];
+        game.room.playerDistricts[1] = [district("manor"), district("temple")];
+        const args = type === "exchange" ? [0, 1, 1] : [1, 1];
+        if (type === "return") args.push(game.room.stateRevision);
+        game.userEvent("host", event, args);
+        game.userEvent("host", event, args);
+        const signals = messages.filter(m => m.event === "state" && m.data.cityAction);
+        assert.equal(signals.length, 1, type);
+        const signal = signals[0].data.cityAction;
+        assert.equal(signal.type, type);
+        assert.ok(signals[0].target.has("spectator"));
+        assert.deepEqual(signal.moves.map(m => [m.from.slot, m.from.index]), from);
+        assert.deepEqual(signal.moves.map(m => m.to ? Object.values(m.to) : null), to);
+        assert.ok(signal.moves.every(m => m.instanceId && !m.card));
+        assert.equal(game.getSnapshot().room.cityAction, undefined);
+        const expectedMark = {role, actor: "host", actorSlot: 0, target: "player-1", targetSlot: 1,
+            targetCharacter: null, district: "temple"};
+        if (type !== "return") expectedMark.paid = type === "seize" ? 1 : 0;
+        if (type === "exchange") expectedMark.offeredDistrict = "market";
+        assert.deepEqual(signals[0].data.rankEightAction, expectedMark);
+        const restored = createRoom().game;
+        restored.setSnapshot(JSON.parse(snapshot(game)));
+        assert.deepEqual(restored.room.rankEightAction, expectedMark);
+        game.room.tookResource = true;
+        game.userEvent("host", "end-turn", []);
+        assert.equal(game.room.phase, 1);
+        assert.equal(game.room.rankEightAction, null);
+        restored.clearTurnTimer();
+        game.clearTurnTimer();
+    }
+});
+
+test("the Witch marks the borrowed rank eight when she destroys her own district", () => {
+    const {game} = actingRoom("warlord-action");
+    game.room.witched = game.room.currentCharacter = "8_1";
+    game.room.witchedstate = 1;
+    game.room.playerDistricts[0] = [district("market")];
+    game.userEvent("host", "destroy", [0, 0]);
+    assert.deepEqual(game.room.rankEightAction, {role: "8_1", actor: "host", actorSlot: 0,
+        target: "host", targetSlot: 0, targetCharacter: "1_2", district: "market", paid: 1, byWitch: true});
+    game.clearTurnTimer();
+});
+
+test("the Witch's action shows the borrowed eight on its owner's side and preserves other players' hidden roles", () => {
+    for (const [publicRoles, targetCharacter] of [[["3_1", "8_1"], "8_1"], [[0, 0], null]]) {
+        const {game} = actingRoom("warlord-action");
+        game.room.witched = game.room.currentCharacter = "8_1";
+        game.room.witchedstate = 1;
+        game.room.playerCharacter[1] = publicRoles;
+        game.room.playerDistricts[1] = [district("market")];
+        game.userEvent("host", "destroy", [1, 0]);
+        assert.equal(game.room.rankEightAction.byWitch, true);
+        assert.equal(game.room.rankEightAction.role, "8_1");
+        assert.equal(game.room.rankEightAction.targetCharacter, targetCharacter);
+        game.clearTurnTimer();
+    }
+});
+
 test("Marshal can acquire the second copy at X=1 but cannot increase the city to three copies", () => {
     const {game} = actingRoom("marshal-action", {duplicateLimit: 1});
     const received = district("tavern");
@@ -78,7 +213,7 @@ test("Diplomat's completed-city flag removes only the opponent's completed-city 
     for (const protection of ["bishop", "keep"]) {
         game.state.players[0].action = "diplomat-action";
         game.room.playerDistricts[0] = [district("manor")];
-        game.room.playerDistricts[1] = [district(protection === "keep" ? "keep" : "market"), district("tavern")];
+        game.room.playerDistricts[1] = [district("market"), district(protection === "keep" ? "keep" : "tavern")];
         game.state.characterRoles = protection === "bishop" ? {"5_1": 1} : {};
         const protectedState = snapshot(game);
         game.userEvent("host", "exchange-districts", [0, 1, 0]);
@@ -96,8 +231,10 @@ test("rank-eight costs include every Great Wall, including a targeted Wall itsel
         game.room.playerDistricts[0] = [district("manor")];
         game.room.playerDistricts[1] = [district(target), district("great_wall")];
         if (target !== "great_wall") game.room.playerDistricts[1].push(district("great_wall"));
+        const beforeGold = game.room.playerGold[0];
         game.userEvent("host", event, args);
         assert.equal(game.room.playerGold[0], expectedGold, event);
+        assert.equal(game.room.rankEightAction.paid, beforeGold - expectedGold, event);
         assert.equal(game.state.players[0].action, null, event);
         game.clearTurnTimer();
     }
@@ -175,6 +312,25 @@ test("exchanging a Monument announces whichever city newly completes and preserv
         game.clearTurnTimer();
     }
 });
+test("a traded Monument uses the outgoing district's position, including fifth place", () => {
+    const {game} = actingRoom("diplomat-action", {citySize: 6});
+    game.room.playerDistricts[0] = ["manor", "tavern", "temple", "prison", "market"].map(district);
+    game.room.playerDistricts[1] = [district("monument")];
+    game.userEvent("host", "exchange-districts", [4, 1, 0]);
+    assert.equal(game.room.playerDistricts[0][4].type, "monument");
+    assert.equal(game.room.playerScoreDetails[0].citySize, 5);
+    assert.equal(game.room.ender, null);
+});
+
+test("destroying one of four counted districts to the left activates the Monument bonus", () => {
+    const {game} = actingRoom("warlord-action", {citySize: 6});
+    game.room.playerDistricts[1] = ["temple", "catacombs", "manor", "tavern", "market", "monument"].map(district);
+    assert.equal(setup.getCityDistrictCount(game.room.playerDistricts[1]), 5);
+    game.userEvent("host", "destroy", [1, 0]);
+    assert.equal(game.room.playerDistricts[1].length, 5);
+    assert.equal(game.room.playerScoreDetails[1].citySize, 5);
+    assert.equal(game.room.ender, null);
+});
 function pendingMagistrate(rules = {}, building = district("tavern")) {
     const result = actingRoom("magistrate-open", rules);
     const {game} = result;
@@ -188,6 +344,23 @@ function pendingMagistrate(rules = {}, building = district("tavern")) {
     game.room.playerDistricts[1] = [building];
     return result;
 }
+
+test("a confiscated Monument can finish the Magistrate's city when Catacombs precede it", () => {
+    const {game, messages} = pendingMagistrate({citySize: 5}, district("monument"));
+    game.room.playerDistricts[1].unshift(...["tavern", "market", "temple"].map(district));
+    game.room.playerDistricts[0] = ["catacombs", "church", "manor", "prison"].map(district);
+    game.userEvent("host", "magistrate-open", ["yes"]);
+    assert.equal(game.room.playerScoreDetails[1].citySize, 3);
+    assert.equal(game.room.playerScoreDetails[0].citySize, 5);
+    assert.equal(game.room.playerDistricts[0][4].type, "monument");
+    assert.equal(game.room.ender, 0);
+    assert.ok(messages.some(message => message.event === "state" && message.data.sound === "city-complete"));
+    const signals = messages.filter(m => m.event === "state" && m.data.cityAction);
+    assert.equal(signals.length, 1);
+    assert.deepEqual(signals[0].data.cityAction, {type: "confiscate", moves: [{instanceId: game.room.playerDistricts[0][4].instanceId,
+        from: {slot: 1, index: 3}, to: {slot: 0, index: 4}}]});
+    assert.deepEqual(signals[0].data.payoutReceipts, [{slot: 1, character: "8_1", role: "1_3", gold: 1, cards: 0}]);
+});
 
 test("Magistrate obeys X unless the explicit over-limit flag is enabled", () => {
     for (const [rules, existing, allowed] of [
@@ -347,6 +520,20 @@ function finishMagistratedRound(game) {
     game.userEvent('player-1', 'end-turn', []);
 }
 
+test('the Tax Collector token animates once per coin paid after the Magistrate resolves a building', () => {
+    for (const gold of [0, 1]) {
+        const {game, messages} = completingMagistratedBuild();
+        game.room.characterInGame[8] = '9_3';
+        game.room.tax = 0;
+        game.room.playerGold[1] = gold;
+        game.userEvent('host', 'magistrate-open', ['no']);
+        const deposits = messages.filter(m => m.event === 'state').flatMap(m => m.data.payoutReceipts || []);
+        assert.equal(game.room.tax, gold);
+        assert.deepEqual(deposits, gold ? [{slot: null, character: '9_3', role: '9_3', gold: 1, cards: 0}] : []);
+        assert.equal(game.getSnapshot().room.payoutReceipts, undefined);
+    }
+});
+
 test('a confiscated completing build does not award a first city or end the game', () => {
     const {game, messages} = completingMagistratedBuild();
     assert.equal(game.room.currentPlayer, 0);
@@ -386,6 +573,8 @@ test('declining confiscation or revealing a bluff confirms the builder completio
         const {game, messages} = completingMagistratedBuild({trueMark});
         assert.equal(game.room.ender, null);
         game.userEvent('host', 'magistrate-open', [ans]);
+        assert.ok(messages.every(m => m.data?.cityAction?.type !== 'confiscate'));
+        assert.ok(messages.every(m => !m.data?.payoutReceipts?.some(receipt => receipt.role === "1_3")));
         assert.equal(game.room.ender, 1);
         assert.equal(game.room.playerDistricts[1].length, 2);
         assert.equal(game.room.playerScore[1], 6);

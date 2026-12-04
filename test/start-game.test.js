@@ -75,12 +75,12 @@ test("server includes every chosen district, persists setup and deals four cards
     game.userEventHandlers["start-game"]("host", chars, setup.uniqueIds, null, timer, counts);
     const all = game.state.districtDeck.concat(...Object.values(game.state.players).map(player => player.hand));
     assert.equal(game.room.phase, 1);
-    assert.equal(all.length, 97);
+    assert.equal(all.length, 58 + setup.uniqueIds.length);
     assert.equal(all.filter(card => card.type === "manor").length, 9);
     for (const id of setup.uniqueIds)
         assert.equal(all.filter(card => card.type === id).length, 1);
     assert.equal(game.room.gameSetup.districts.basic.manor, 9);
-    assert.equal(game.getSnapshot().room.gameSetup.districts.unique.length, 39);
+    assert.deepEqual(game.getSnapshot().room.gameSetup.districts.unique, Object.fromEntries(setup.uniqueIds.map(id => [id, 1])));
     Object.values(game.state.players).forEach(player => assert.equal(player.hand.length, 4));
     game.clearTurnTimer();
 });
@@ -91,6 +91,30 @@ test("legacy start request defaults to standard basic counts", () => {
     assert.equal(game.state.districtDeck.length, 54 - 16);
     assert.deepEqual(game.room.gameSetup.districts.basic, setup.getDefaultBasicCounts());
     game.clearTurnTimer();
+});
+test("special copies are independently dealt, counted, and shown to a spectator after snapshot recovery", t => {
+    const {game} = createRoom();
+    t.after(() => game.clearTurnTimer());
+    const unique = {museum: 12, library: 7, laboratory: 4};
+    game.userEvent("host", "start-game", [chars, unique, null, timer, setup.getDefaultBasicCounts(),
+        {starting: {minUnique: 2, exactUnique: true}}]);
+    assert.equal(game.room.phase, 1);
+    for (const player of Object.values(game.state.players))
+        assert.equal(player.hand.filter(card => card.kind === 9).length, 2);
+    const {game: restored, messages} = createRoom();
+    t.after(() => restored.clearTurnTimer());
+    restored.setSnapshot(JSON.parse(JSON.stringify(game.getSnapshot())));
+    restored.userJoin({userId: "late", userName: "Observer"});
+    assert.deepEqual(messages.findLast(m => m.event === "game-setup").data.districts.unique, unique);
+    for (const room of [game, restored]) {
+        const all = room.state.districtDeck.concat(...Object.values(room.state.players).map(player => player.hand));
+        assert.equal(all.length, 77);
+        for (const [id, count] of Object.entries(unique)) {
+            const copies = all.filter(card => card.type === id);
+            assert.equal(copies.length, count);
+            assert.equal(new Set(copies).size, count);
+        }
+    }
 });
 test("invalid requests leave room and private state untouched", () => {
     for (const args of [
@@ -154,7 +178,7 @@ test('new starting conditions apply to every hand, gold, city size and public pi
         assert.equal(game.room.playerGold[slot], 9);
     });
     assert.equal(game.state.maxDistricts, 10);
-    assert.equal(game.room.districtDeckCount, 93 - 24);
+    assert.equal(game.room.districtDeckCount, 54 + setup.uniqueIds.length - 24);
     assert.equal(game.room.districtDiscardCount, 0);
     assert.deepEqual(game.room.gameSetup.starting, setup.normalizeStarting({handSize: 6, minUnique: 2, gold: 9}));
     assert.ok(!('districtDeck' in game.room));
@@ -247,7 +271,8 @@ test('ordinary card choice discards leftovers and broadcasts both counts', () =>
     game.clearTurnTimer();
 });
 test('scholar draws through a reshuffle and discards all unselected cards', () => {
-    const {game} = playingRoom();
+    const {game, messages} = playingRoom();
+    game.room.currentCharacter = '7_3';
     game.state.players[0].action = 'scholar-action';
     const top = district('tavern');
     game.state.districtDeck = [top];
@@ -256,7 +281,12 @@ test('scholar draws through a reshuffle and discards all unselected cards', () =
     assert.equal(game.state.players[0].choose.length, 4);
     assert.equal(game.state.players[0].choose[0], top);
     assert.equal(game.room.districtDiscardCount, 0);
+    game.slotEventHandlers['scholar-response'](0, -1);
+    game.slotEventHandlers['scholar-response'](0, 4);
+    assert.equal(messages.some(m => m.event === 'state' && m.data.abilityGain), false);
     game.slotEventHandlers['scholar-response'](0, 0);
+    assert.deepEqual(messages.filter(m => m.event === 'state' && m.data.abilityGain).map(m => m.data.abilityGain),
+        [{slot: 0, turnId: game.room.turnId, character: '7_3', role: '7_3', gold: 0, cards: 1}]);
     assert.equal(game.room.phase, 2);
     assert.equal(game.state.districtDiscard.length, 3);
     assert.equal(game.state.districtDeck.length, 0);
@@ -469,7 +499,7 @@ test("custom all-colors bonus participates in Haunted Quarter's best color choic
         });
         game.room.ender = 1;
         finishTestRound(game);
-        assert.equal(game.room.playerScore[0], costs + Math.max(2, allColors + 1));
+        assert.equal(game.room.playerScore[0], costs + Math.max(1, allColors));
         game.clearTurnTimer();
     }
 });

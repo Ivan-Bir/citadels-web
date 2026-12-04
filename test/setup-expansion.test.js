@@ -5,17 +5,17 @@ const setup = require("../public/setup");
 const utils = require("../utils");
 const card = type => ({type, kind: setup.districts[type].type, cost: setup.districts[type].cost});
 
-test("expansion catalog supplies fifteen opt-in districts while the standard deck stays unchanged", () => {
+test("expansion catalog supplies opt-in districts while the standard deck stays unchanged", () => {
     const expected = {
-        stone_bridge: [0, 3, 0], catacombs: [9, 2, 1], architects_workshop: [9, 5, 1],
+        stone_bridge: [0, 3, 0], catacombs: [9, 2, 1], architects_workshop: [9, 4, 1],
         winery: [9, 3, 1], mirror_hall: [9, 6, 1], conspirators_house: [9, 6, 1],
-        divination_tower: [9, 4, 1], artisans_court: [9, 4, 1], judicial_chamber: [9, 3, 1],
+        divination_tower: [9, 3, 1], artisans_court: [9, 4, 1], judicial_chamber: [9, 3, 1],
         seminary: [5, 4, 0], sloboda: [4, 6, 0], exchange: [6, 6, 0],
-        papal_residence: [5, 6, 0], citadel: [8, 6, 0], flea_market: [9, 2, 1]
+        papal_residence: [5, 6, 0], citadel: [8, 6, 0], flea_market: [9, 2, 1], old_chest: [9, 1, 1]
     };
-    assert.equal(Object.keys(setup.districts).length, 62);
+    assert.equal(Object.keys(setup.districts).length, 63);
     assert.equal(setup.basicIds.length, 23);
-    assert.equal(setup.uniqueIds.length, 39);
+    assert.equal(setup.uniqueIds.length, 40);
     for (const [id, values] of Object.entries(expected)) {
         const district = setup.districts[id];
         assert.deepEqual([district.type, district.cost, district.quantity], values, id);
@@ -27,7 +27,7 @@ test("expansion catalog supplies fifteen opt-in districts while the standard dec
     assert.ok(setup.groups.some(group => group.type === 0 && group.name === "Без типа"));
     const standard = setup.getDefaultSetup();
     assert.equal(setup.getDeckSummary(standard.districts.basic, standard.districts.unique).total, 65);
-    assert.ok(Object.keys(expected).every(id => !standard.districts.unique.includes(id)));
+    assert.ok(Object.keys(expected).every(id => !standard.districts.unique[id]));
     assert.deepEqual(utils.createDeck(4, ["catacombs"], false, {stone_bridge: 2, seminary: 1})
         .map(value => [value.type, value.kind, value.cost]).sort(),
         [["catacombs", 9, 2], ["seminary", 5, 4], ["stone_bridge", 0, 3], ["stone_bridge", 0, 3]]);
@@ -48,12 +48,21 @@ test("building payment combines the card's lasting discount and every existing F
     assert.equal(discounted.buildDiscount, 1);
     assert.equal(setup.countDistricts(city, "factory"), 2);
 });
-test("city size counts each Monument twice and never counts Catacombs", () => {
-    const city = ["monument", "monument", "catacombs", "catacombs", "stone_bridge", "sloboda"].map(card);
-    assert.equal(setup.getCityDistrictCount(city), 6);
+test("a Monument gains its extra position with three districts to the left even after Catacombs", () => {
+    const city = ["catacombs", "temple", "manor", "market", "monument"].map(card);
+    assert.equal(setup.getCityDistrictCount(city), 5);
+    city.shift();
+    assert.equal(setup.getCityDistrictCount(city), 5);
     assert.equal(setup.getCityDistrictCount([]), 0);
     assert.equal(setup.getCityDistrictCount([card("catacombs")]), 0);
-    assert.equal(city.length, 6);
+    assert.equal(setup.districts.monument.description, "Считается за 2 квартала, если слева построено меньше 4-х кварталов");
+    assert.equal(card("monument").cost, 5);
+});
+test("an earlier Monument contributes both places to a later Monument's threshold", () => {
+    const city = ["monument", "temple", "market", "monument"].map(card);
+    assert.equal(setup.getCityDistrictCount(city), 5);
+    city.splice(1, 1);
+    assert.equal(setup.getCityDistrictCount(city), 5);
 });
 test("color income counts independent bonus sources without multiplying city size or ordinary districts", () => {
     const city = ["sloboda", "sloboda", "exchange", "papal_residence", "citadel", "seminary",
@@ -73,20 +82,25 @@ test("each Great Wall contributes its own rank-eight surcharge", () => {
 });
 test("version-one packs default expansion rules and retain explicit settings through export", () => {
     const legacy = setup.getDefaultSetup(4);
+    legacy.version = 1;
+    legacy.districts.unique = Object.keys(legacy.districts.unique);
     delete legacy.rules.duplicateLimit;
     delete legacy.rules.diplomatCompleteCity;
     delete legacy.rules.magistrateOverLimit;
+    delete legacy.rules.banditShareOnMagicianExchange;
     const restored = setup.parseSetup(JSON.stringify(legacy));
     assert.equal(restored.rules.duplicateLimit, 0);
     assert.equal(restored.rules.diplomatCompleteCity, false);
     assert.equal(restored.rules.magistrateOverLimit, false);
+    assert.equal(restored.rules.banditShareOnMagicianExchange, false);
     restored.rules.duplicateLimit = 2;
     restored.rules.diplomatCompleteCity = true;
     restored.rules.magistrateOverLimit = true;
+    restored.rules.banditShareOnMagicianExchange = true;
     assert.deepEqual(setup.parseSetup(setup.serializeSetup(restored)), restored);
     for (const bad of [-1, .5, NaN, Infinity, "1", null, true, undefined, Number.MAX_SAFE_INTEGER + 1])
         assert.throws(() => setup.normalizeRules({duplicateLimit: bad}));
-    for (const field of ["diplomatCompleteCity", "magistrateOverLimit"])
+    for (const field of ["diplomatCompleteCity", "magistrateOverLimit", "banditShareOnMagicianExchange"])
         for (const bad of [null, undefined, "false", 0, 1, [], {}])
             assert.throws(() => setup.normalizeRules({[field]: bad}));
     assert.equal(setup.normalizeRules({duplicateLimit: Number.MAX_SAFE_INTEGER}).duplicateLimit, Number.MAX_SAFE_INTEGER);
@@ -107,9 +121,9 @@ test("duplicate allowance counts additional copies and validates the receiving c
 });
 test("restricted districts survive structural import and both report their player requirements before start", () => {
     const value = setup.getDefaultSetup(4);
-    value.districts.unique = ["theater", "conspirators_house"];
+    value.districts.unique = {theater: 1, conspirators_house: 1};
     const imported = setup.parseSetup(setup.serializeSetup(value));
-    assert.deepEqual(imported.districts.unique, ["theater", "conspirators_house"]);
+    assert.deepEqual(imported.districts.unique, {theater: 1, conspirators_house: 1});
     for (const players of [2, 3]) {
         const errors = setup.getStartErrors(imported, players);
         assert.ok(errors.some(error => /Театр/.test(error)));
@@ -121,7 +135,7 @@ test("restricted districts survive structural import and both report their playe
 });
 test("start capacity respects duplicate allowance and available physical copies", () => {
     const value = setup.getDefaultSetup(2);
-    value.districts = {basic: {tavern: 4, manor: 4}, unique: []};
+    value.districts = {basic: {tavern: 4, manor: 4}, unique: {}};
     value.rules.citySize = 4;
     value.rules.duplicateLimit = 1;
     assert.deepEqual(setup.getStartErrors(value, 2), []);
@@ -136,43 +150,43 @@ test("start capacity respects duplicate allowance and available physical copies"
 test("creator readiness accepts a future compatible composition and rejects packs with no possible start", () => {
     const value = setup.getDefaultSetup(4);
     value.characters.push("9_2");
-    value.districts.unique.push("theater", "conspirators_house");
+    Object.assign(value.districts.unique, {theater: 1, conspirators_house: 1});
     const before = JSON.stringify(value);
     assert.ok(setup.getStartErrors(value, 2).length > 0);
     assert.deepEqual(setup.getCreatorErrors(value), []);
     assert.equal(JSON.stringify(value), before);
-    value.districts = {basic: {manor: 1}, unique: []};
+    value.districts = {basic: {manor: 1}, unique: {}};
     assert.ok(setup.getCreatorErrors(value).some(error => /раздачи|вместимость|Недостаточно карт/.test(error)));
     value.characters[1] = "1_2";
     assert.ok(setup.getCreatorErrors(value).some(error => /по одному персонажу/.test(error)));
 });
 test("Catacombs and Secret Vault cannot fill a missing city position during start validation", () => {
     const value = setup.getDefaultSetup(2);
-    value.districts = {basic: {tavern: 20}, unique: ["catacombs", "secret_vault"]};
+    value.districts = {basic: {tavern: 20}, unique: {catacombs: 1, secret_vault: 1}};
     value.rules.citySize = 2;
     assert.ok(setup.getStartErrors(value, 2).some(error => /вместимость/.test(error)));
-    value.districts.unique.push("library");
+    value.districts.unique.library = 1;
     assert.deepEqual(setup.getStartErrors(value, 2), []);
 });
-test("Monument supplies two city positions only when an ordinary final district remains possible", () => {
+test("Monument can supply two city positions even when that completes the city", () => {
     const value = setup.getDefaultSetup(2);
-    value.districts = {basic: {tavern: 20}, unique: ["monument"]};
+    value.districts = {basic: {tavern: 20}, unique: {monument: 1}};
     value.rules.citySize = 3;
     assert.deepEqual(setup.getStartErrors(value, 2), []);
     value.rules.citySize = 2;
-    assert.ok(setup.getStartErrors(value, 2).some(error => /вместимость/.test(error)));
+    assert.deepEqual(setup.getStartErrors(value, 2), []);
     value.rules.citySize = 4;
-    value.districts.unique.push("catacombs");
+    value.districts.unique.catacombs = 1;
     assert.ok(setup.getStartErrors(value, 2).some(error => /вместимость/.test(error)));
     value.districts.basic.manor = 1;
     assert.deepEqual(setup.getStartErrors(value, 2), []);
 });
 test("Quarry and Wizard preserve their construction exceptions in static city capacity", () => {
     const value = setup.getDefaultSetup(2);
-    value.districts = {basic: {tavern: 20}, unique: ["quarry"]};
+    value.districts = {basic: {tavern: 20}, unique: {quarry: 1}};
     value.rules.citySize = 7;
     assert.deepEqual(setup.getStartErrors(value, 2), []);
-    value.districts.unique = [];
+    value.districts.unique = {};
     assert.ok(setup.getStartErrors(value, 2).some(error => /вместимость/.test(error)));
     value.characters[2] = "3_2";
     assert.deepEqual(setup.getStartErrors(value, 2), []);

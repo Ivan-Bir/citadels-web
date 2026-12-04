@@ -6,7 +6,7 @@ const {createDeck, dealStartingHands, takeRandomCharacters} = require("../utils"
 
 test("new defaults preserve legacy scoring, full starting resources and unrestricted random discards", () => {
     const value = setup.getDefaultSetup(3);
-    assert.deepEqual(value.rules, {citySize: null, bonuses: {firstCity: 4, otherCities: 2, allColors: 3}, preventRepeatedRandomDiscard: false, duplicateLimit: 0, diplomatCompleteCity: false, magistrateOverLimit: false});
+    assert.deepEqual(value.rules, {citySize: null, bonuses: {firstCity: 4, otherCities: 2, allColors: 3}, preventRepeatedRandomDiscard: false, duplicateLimit: 0, diplomatCompleteCity: false, magistrateOverLimit: false, banditShareOnMagicianExchange: false});
     assert.deepEqual(value.starting.firstCrownReduction, {cards: 0, gold: 0});
     assert.equal(value.characters.length, 9);
     assert.equal(setup.getDefaultSetup(2).characters.length, 8);
@@ -79,12 +79,12 @@ test("requirements count the smaller crown hand while reserving specials for eve
     value.rules.citySize = 2;
     value.starting = setup.normalizeStarting({...starting, exactUnique: true});
     value.districts.basic = {manor: 9};
-    value.districts.unique = ["library", "stable", "keep", "laboratory"];
+    value.districts.unique = {library: 1, stable: 1, keep: 1, laboratory: 1};
     assert.deepEqual(setup.getStartErrors(value, 4), []);
     value.districts.basic.manor--;
     assert.ok(setup.getStartErrors(value, 4).some(error => /базовых.*9.*8/.test(error)));
     value.districts.basic.manor++;
-    value.districts.unique.pop();
+    delete value.districts.unique.laboratory;
     assert.ok(setup.getStartErrors(value, 4).some(error => /особых кварталов.*4.*3/.test(error)));
 });
 
@@ -146,4 +146,31 @@ test("face-down discards can include the crown and impossible random discards le
     assert.deepEqual(deck, ["4_2"]);
     assert.deepEqual(takeRandomCharacters(deck, 1), ["4_2"]);
     assert.deepEqual(deck, []);
+});
+
+test("the server rejects an impossible balanced pack before changing the lobby, then starts with enough colors", () => {
+    const {createRoom, chars, timer} = require("../test-support/game.cjs");
+    const {game, messages} = createRoom(2);
+    const starting = {balanced: true, handSize: 2};
+    const basic = {manor: 8, temple: 1};
+    const args = [chars, {}, null, timer, basic, {starting, rules: {citySize: 2}}];
+    const before = JSON.stringify(game.getSnapshot());
+    game.userEvent("host", "start-game", args);
+    assert.equal(JSON.stringify(game.getSnapshot()), before);
+    assert.ok(messages.some(message => message.event === "setup-error" && /цвет/.test(message.data)));
+    basic.temple++;
+    game.userEvent("host", "start-game", args);
+    assert.equal(game.room.phase, 1);
+    assert.equal(game.room.gameSetup.starting.balanced, true);
+    for (const player of Object.values(game.state.players))
+        assert.deepEqual(player.hand.map(card => card.kind).sort(), [4, 5]);
+    const snapshot = JSON.parse(JSON.stringify(game.getSnapshot()));
+    const {game: restored} = createRoom(2);
+    restored.setSnapshot(snapshot);
+    assert.equal(restored.room.gameSetup.starting.balanced, true);
+    delete snapshot.room.gameSetup.starting.balanced;
+    restored.setSnapshot(snapshot);
+    assert.equal(restored.room.gameSetup.starting.balanced, false);
+    game.clearTurnTimer();
+    restored.clearTurnTimer();
 });

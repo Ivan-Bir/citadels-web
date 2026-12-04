@@ -13,7 +13,9 @@ function loadClass(name, firstExcludedMethod, globals = {}) {
     assert.ok(start >= 0 && end > start, "Unable to find the frontend class section");
     class Component {
         constructor(props) { this.props = props; }
-        setState(change) { this.state = Object.assign({}, this.state, change); }
+        setState(change) {
+            this.state = Object.assign({}, this.state, typeof change === "function" ? change(this.state, this.props) : change);
+        }
     }
     const context = vm.createContext({React: {Component}, CitadelsSetup: setup, ...globals});
     vm.runInContext(source.slice(0, source.indexOf("class Player extends React.Component")) + source.slice(start, end) + "}\nglobalThis.TestClass = " + name, context);
@@ -25,7 +27,7 @@ function mountedGame() {
     const handlers = {};
     const socket = {on(event, handler) {handlers[event] = handler;}, emit() {}};
     const Game = loadClass("Game", "getSound", {
-        localStorage: {}, document, window: {socket},
+        localStorage: {}, document, window: {socket}, setTimeout, clearTimeout,
         CommonRoom: {
             roomInit(game) {game.socket = socket; game.userId = "host"; game.roomId = "test"; return {roomId: "test"};},
             processCommonRoom() {}
@@ -104,16 +106,15 @@ test("losing ownership closes the editor while ordinary lobby updates preserve i
     assert.equal(game.state.showCreateGamePanel, false);
 });
 
-test("import and export refuse an active game, another host, gallery and an unmounted panel", () => {
+test("import and export refuse an active game, another host and an unmounted panel", () => {
     let reads = 0, exports = 0;
     const Panel = loadClass("CreateGamePanel", "renderStartingSettings", {
         FileReader: class {readAsText() {reads++;}},
         URL: {createObjectURL() {exports++;}}, Blob: class {}
     });
-    for (const change of [{phase: 1}, {phase: 2}, {hostId: "other"}, {galleryMode: true}, {unmounted: true}]) {
-        const props = {data: {phase: 0, userId: "host", hostId: "host", playerSlots: ["host", "player"]}, galleryMode: false};
+    for (const change of [{phase: 1}, {phase: 2}, {hostId: "other"}, {unmounted: true}]) {
+        const props = {data: {phase: 0, userId: "host", hostId: "host", playerSlots: ["host", "player"]}};
         Object.assign(props.data, change);
-        props.galleryMode = change.galleryMode === true;
         const panel = new Panel(props);
         panel.unmounted = change.unmounted === true;
         const before = JSON.stringify(panel.state);
@@ -152,7 +153,7 @@ test("reset restores all four settings blocks, recovers invalid input and preser
         panel.state.basicCounts.manor = 9;
         panel.state.timerSettings.enabled = false;
         panel.state.starting = {handSize: 6, minUnique: 2, gold: 5, exactUnique: true, firstCrownReduction: {cards: 1, gold: 2}};
-        panel.state.rules = {citySize: 10, bonuses: {firstCity: 6, otherCities: 1, allColors: 0}, preventRepeatedRandomDiscard: true, duplicateLimit: 3, diplomatCompleteCity: true, magistrateOverLimit: true};
+        panel.state.rules = {citySize: 10, bonuses: {firstCity: 6, otherCities: 1, allColors: 0}, preventRepeatedRandomDiscard: true, duplicateLimit: 3, diplomatCompleteCity: true, magistrateOverLimit: true, banditShareOnMagicianExchange: true};
         const before = panel.getSetup();
         panel.state.starting.handSize = "";
         panel.state.rules.bonuses.firstCity = -1;
@@ -186,6 +187,36 @@ test("separate setup events survive ordinary room updates and clear on entering 
     assert.deepEqual(game.state.gameSetup, value);
     handlers["game-setup"](null);
     assert.equal(game.state.gameSetup, null);
+});
+
+test("setup viewer counts vacant participants until their slots are removed", () => {
+    const Viewer = loadClass("SetupViewer", "render");
+    const data = {phase: 2, playerSlots: ["host", "one", null, "three", "four", null, null, null],
+        playerCharacter: {0: [0], 1: [0], 2: [0], 3: [0], 4: [0]}};
+    const viewer = new Viewer({data});
+    assert.equal(viewer.getPlayerCount(), 5);
+    delete data.playerCharacter[2];
+    assert.equal(viewer.getPlayerCount(), 4);
+});
+
+test("setup viewer keeps the completed party count when the next lobby changes", () => {
+    const Viewer = loadClass("SetupViewer", "render");
+    const data = {phase: 0, playerSlots: ["host", "one", "two", "three", "four", null, null, null],
+        playerCharacter: {0: [], 1: [], 2: [], 3: [], 4: []}};
+    const viewer = new Viewer({data});
+    data.playerSlots[5] = "newcomer";
+    assert.equal(viewer.getPlayerCount(), 5);
+    data.playerSlots.fill(null);
+    assert.equal(viewer.getPlayerCount(), 5);
+});
+
+test("setup viewer falls back to occupied seats without a recorded party roster", () => {
+    const Viewer = loadClass("SetupViewer", "render");
+    for (const playerCharacter of [undefined, null, {}]) {
+        const viewer = new Viewer({data: {phase: 0,
+            playerSlots: ["host", null, "two", null, null, null, null, null], playerCharacter}});
+        assert.equal(viewer.getPlayerCount(), 2);
+    }
 });
 
 test("host edits persist locally across remounts without sending any socket messages", () => {
@@ -229,18 +260,24 @@ test("host edits persist locally across remounts without sending any socket mess
     assert.equal(viewer.state.starting.gold, 2);
 });
 
-test("structural import preserves Theater for a future four-player party", () => {
+test("structural import preserves restricted copies for a future four-player party without enabling UI additions", () => {
     const Panel = loadClass("CreateGamePanel", "renderStartingSettings", {FileReader: class {readAsText() {}}});
     const panel = new Panel({data: {phase: 0, userId: "host", hostId: "host", playerSlots: ["host", "player"]}});
     panel.presets = {};
     const pack = setup.getDefaultSetup(4);
-    pack.districts.unique = ["theater"];
+    pack.districts.unique = {theater: 3, conspirators_house: 2};
     panel.handleImportSetup({target: {files: [{size: 1}], value: "pack.json"}});
     panel.importReader.result = setup.serializeSetup(pack);
     panel.importReader.onload();
     assert.equal(panel.state.importError, null);
-    assert.deepEqual([...panel.state.districtsSelected], ["theater"]);
+    assert.deepEqual(panel.getSetup().districts.unique, {theater: 3, conspirators_house: 2});
     assert.ok(setup.getStartErrors(panel.getSetup(), 2).length);
+    for (const creatorMode of [false, true]) {
+        panel.handleCreatorModeChange(creatorMode);
+        for (const district of ['theater', 'conspirators_house'])
+            panel.handleAddDistrictCopy(district, {stopPropagation() {}});
+        assert.deepEqual(panel.getSetup().districts.unique, {theater: 3, conspirators_house: 2});
+    }
 });
 
 test("creator mode survives remount without entering the exported game setup", () => {
@@ -268,10 +305,128 @@ test('Stone Bridge is selected alongside special cards without gaining a distric
     const selected = panel.getSetup();
     assert.equal(panel.isDistrictSelected('stone_bridge'), true);
     assert.equal(selected.districts.basic.stone_bridge, 1);
-    assert.deepEqual([...selected.districts.unique], [...initial.districts.unique]);
+    assert.deepEqual(selected.districts.unique, initial.districts.unique);
     assert.equal(setup.districts.stone_bridge.type, 0);
-    const restored = setup.parseSetup(setup.serializeSetup(selected));
-    assert.equal(restored.districts.basic.stone_bridge, 1);
+    panel.handleAddDistrictCopy('stone_bridge', {stopPropagation() {}});
+    const restored = setup.parseSetup(setup.serializeSetup(panel.getSetup()));
+    assert.equal(restored.districts.basic.stone_bridge, 2);
+    assert.deepEqual(restored.districts.unique, initial.districts.unique);
     panel.handleClickDistrict('stone_bridge');
     assert.equal(panel.getSetup().districts.basic.stone_bridge, 0);
+});
+
+test('special district copies activate an excluded card and survive closing advanced settings until the card resets them', () => {
+    const Panel = loadClass('CreateGamePanel', 'renderStartingSettings');
+    const panel = new Panel({data: {phase: 0, userId: 'host', hostId: 'host', playerSlots: ['host', 'player']}});
+    panel.state.uniqueCounts = {};
+    let stopped = 0;
+    const event = {stopPropagation() {stopped++;}};
+    panel.handleToggleAdvancedSettings();
+    assert.equal(panel.state.advancedOpen, true);
+    panel.handleAddDistrictCopy('museum', event);
+    assert.equal(panel.isDistrictSelected('museum'), true);
+    assert.equal(panel.getDistrictCopies('museum'), 1);
+    panel.handleAddDistrictCopy('museum', event);
+    assert.equal(panel.getDistrictCopies('museum'), 2);
+    assert.equal(panel.state.presetSelected, null);
+    assert.equal(stopped, 2, 'Copy controls must not bubble to a card click');
+    panel.handleToggleAdvancedSettings();
+    assert.equal(panel.state.advancedOpen, false);
+    assert.equal(panel.getSetup().districts.unique.museum, 2);
+    panel.handleToggleAdvancedSettings();
+    assert.equal(panel.state.advancedOpen, true);
+    assert.equal(panel.getDistrictCopies('museum'), 2);
+    panel.handleClickDistrict('museum');
+    assert.equal(panel.isDistrictSelected('museum'), false);
+    assert.equal(panel.getDistrictCopies('museum'), 0);
+    assert.equal(Object.hasOwn(panel.getSetup().districts.unique, 'museum'), false);
+    panel.handleClickDistrict('museum');
+    assert.equal(panel.getSetup().districts.unique.museum, 1);
+    panel.handleToggleAdvancedSettings();
+    panel.handleClickDistrict('museum');
+    panel.handleClickDistrict('museum');
+    assert.equal(panel.getDistrictCopies('museum'), 1, 'Ordinary card selection must still toggle one copy');
+});
+
+test('copy controls stop at the normalized maximum and refuse pending or unauthorized edits', () => {
+    const Panel = loadClass('CreateGamePanel', 'renderStartingSettings');
+    const props = {data: {phase: 0, userId: 'host', hostId: 'host', playerSlots: ['host', 'player']}};
+    const panel = new Panel(props);
+    panel.state.uniqueCounts.museum = 98;
+    panel.state.basicCounts.stone_bridge = 98;
+    for (const district of ['museum', 'stone_bridge']) {
+        panel.handleAddDistrictCopy(district, {stopPropagation() {}});
+        panel.handleAddDistrictCopy(district, {stopPropagation() {}});
+        assert.equal(panel.getDistrictCopies(district), 99);
+    }
+    assert.doesNotThrow(() => panel.getSetup());
+    for (const change of [{phase: 1}, {hostId: 'other'}, {setupPending: true}, {importPending: true}]) {
+        const blockedProps = {data: {...props.data, ...change}};
+        const blocked = new Panel(blockedProps);
+        blocked.state.importPending = change.importPending;
+        const before = JSON.stringify(blocked.state);
+        blocked.handleAddDistrictCopy('museum', {stopPropagation() {}});
+        assert.equal(JSON.stringify(blocked.state), before);
+    }
+});
+
+test('restricted districts reject UI copy additions while ordinary selection retains compatibility rules', () => {
+    const Panel = loadClass('CreateGamePanel', 'renderStartingSettings');
+    for (const players of [2, 4]) {
+        const panel = new Panel({data: {
+            phase: 0, userId: 'host', hostId: 'host',
+            playerSlots: Array.from({length: players}, (_, i) => i ? 'player' + i : 'host')
+        }});
+        for (const creatorMode of [false, true]) {
+            panel.handleCreatorModeChange(creatorMode);
+            panel.state.uniqueCounts = {};
+            for (const district of ['theater', 'conspirators_house']) {
+                panel.handleAddDistrictCopy(district, {stopPropagation() {}});
+                assert.equal(panel.getDistrictCopies(district), 0);
+                panel.handleClickDistrict(district);
+                const expected = creatorMode || players >= 4 ? 1 : 0;
+                assert.equal(panel.getDistrictCopies(district), expected);
+                panel.handleAddDistrictCopy(district, {stopPropagation() {}});
+                assert.equal(panel.getDistrictCopies(district), expected);
+                if (expected) {
+                    panel.handleClickDistrict(district);
+                    assert.equal(panel.getDistrictCopies(district), 0);
+                }
+            }
+        }
+    }
+});
+
+test('JSON export and import preserve copy edits in the version-two district maps', async () => {
+    let exportedBlob, downloads = 0;
+    const link = {click() {downloads++;}, remove() {}};
+    const Panel = loadClass('CreateGamePanel', 'renderStartingSettings', {
+        Blob, URL: {createObjectURL(blob) {exportedBlob = blob; return 'blob:setup';}},
+        document: {createElement() {return link;}, body: {appendChild() {}}},
+        setTimeout() {}, FileReader: class {readAsText() {}}
+    });
+    const props = {data: {phase: 0, userId: 'host', hostId: 'host', playerSlots: ['host', 'player']}};
+    const panel = new Panel(props);
+    panel.state.uniqueCounts = {};
+    panel.handleAddDistrictCopy('museum', {stopPropagation() {}});
+    panel.handleAddDistrictCopy('museum', {stopPropagation() {}});
+    panel.handleAddDistrictCopy('stone_bridge', {stopPropagation() {}});
+    panel.handleExportSetup();
+    assert.equal(downloads, 1);
+    assert.equal(link.download, 'citadels-setup.json');
+    const exportedText = await exportedBlob.text();
+    const exported = JSON.parse(exportedText);
+    assert.equal(exported.format, 'citadels-setup');
+    assert.equal(exported.version, 2);
+    assert.deepEqual(exported.districts.unique, {museum: 2});
+    assert.equal(exported.districts.basic.stone_bridge, 1);
+    const restored = new Panel(props);
+    restored.presets = {};
+    restored.handleImportSetup({target: {files: [{size: exportedText.length}], value: 'citadels-setup.json'}});
+    restored.importReader.result = exportedText;
+    restored.importReader.onload();
+    assert.equal(restored.state.importError, null);
+    assert.deepEqual(restored.getSetup(), panel.getSetup());
+    restored.handleAddDistrictCopy('museum', {stopPropagation() {}});
+    assert.equal(restored.getSetup().districts.unique.museum, 3);
 });

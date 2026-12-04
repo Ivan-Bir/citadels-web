@@ -227,3 +227,97 @@ test("exact dealing still rejects a shortage of special cards before changing th
     assert.throws(() => dealStartingHands(deck, 2, {handSize: 3, minUnique: 1, exactUnique: true}), /Недостаточно карт/);
     assert.deepEqual(deck, before);
 });
+
+for (const handSize of [0, 1, 5, 6, 10, 11]) {
+    test("balanced color limits apply to hands of " + handSize + " while preserving physical cards", () => {
+        const deck = createDeck(3, {museum: 20});
+        const original = deck.slice();
+        const hands = dealStartingHands(deck, 3, {handSize, balanced: true});
+        for (const hand of hands) {
+            assert.equal(hand.length, handSize);
+            for (const kind of [4, 5, 6, 8, 9])
+                assert.ok(hand.filter(card => card.kind === kind).length <= Math.ceil(handSize / 5));
+        }
+        const dealt = new Set(hands.flat());
+        assert.equal(dealt.size, handSize * 3);
+        assert.ok([...dealt].every(card => original.includes(card)));
+        assert.deepEqual(deck, original.filter(card => !dealt.has(card)));
+    });
+}
+
+test("fixed specials are dealt first and the remaining three or four cards have distinct colors", () => {
+    for (const handSize of [5, 6]) {
+        const hands = dealStartingHands(createDeck(2, {museum: 12}), 2,
+            {balanced: true, exactUnique: true, minUnique: 2, handSize});
+        for (const hand of hands) {
+            assert.equal(hand.length, handSize);
+            assert.equal(hand.filter(card => card.kind === 9).length, 2);
+            assert.equal(new Set(hand.filter(card => card.kind !== 9).map(card => card.kind)).size, handSize - 2);
+        }
+    }
+});
+
+test("balanced dealing randomizes both color selection and physical copies from the same deck", t => {
+    const deck = ["manor", "temple", "tavern", "fortress", "museum"].flatMap(type =>
+        Array.from({length: 4}, () => ({type, kind: setup.districts[type].type, cost: setup.districts[type].cost})));
+    let sample = 0;
+    t.mock.method(Math, "random", () => sample);
+    const deal = () => dealStartingHands(deck.slice(), 2, {balanced: true, handSize: 2})[0];
+    const first = deal();
+    sample = 0.5;
+    const second = deal();
+    assert.notDeepEqual(new Set(first.map(card => card.kind)), new Set(second.map(card => card.kind)));
+    const firstNoble = first.find(card => card.kind === 4);
+    const secondNoble = second.find(card => card.kind === 4);
+    assert.ok(firstNoble && secondNoble);
+    assert.notStrictEqual(firstNoble, secondNoble);
+});
+
+test("joint allocation leaves scarce colors for other hands, whichever seat holds the crown", () => {
+    const starting = {balanced: true, handSize: 2, firstCrownReduction: {cards: 1}};
+    // Stable order tries the sole noble card for the crown before the full hand requests it.
+    const plan = setup.getBalancedStartingPlan({4: 1, 5: 2}, 2, starting);
+    assert.deepEqual(plan.map(quotas => [quotas[4], quotas[5]]), [[0, 1], [1, 1]]);
+    for (const crown of [0, 1]) {
+        const deck = createDeck(2, {}, false, {manor: 1, temple: 2});
+        const hands = dealStartingHands(deck, 2, starting, crown);
+        assert.deepEqual(hands[crown].map(card => card.kind), [5]);
+        assert.deepEqual(hands[1 - crown].map(card => card.kind).sort(), [4, 5]);
+        assert.equal(deck.length, 0);
+    }
+});
+
+test("five remaining cards in exact mode allow a repeated basic color", () => {
+    const deck = createDeck(2, {museum: 4}, false, {manor: 4, temple: 4, tavern: 2});
+    const hands = dealStartingHands(deck, 2, {balanced: true, handSize: 7, minUnique: 2, exactUnique: true});
+    for (const hand of hands)
+        assert.deepEqual(hand.map(card => card.kind).sort(), [4, 4, 5, 5, 6, 9, 9]);
+});
+
+test("the crown recalculates its color cap and guaranteed specials count towards the cap", () => {
+    const deck = createDeck(2, {museum: 8});
+    const original = deck.slice();
+    const starting = {balanced: true, handSize: 6, minUnique: 2, firstCrownReduction: {cards: 1}};
+    assert.throws(() => dealStartingHands(deck, 2, starting, 1), /цвет/);
+    assert.deepEqual(deck, original);
+    starting.minUnique = 1;
+    const hands = dealStartingHands(deck, 2, starting, 1);
+    assert.equal(hands[1].length, 5);
+    assert.equal(new Set(hands[1].map(card => card.kind)).size, 5);
+    assert.ok(hands[0].some(card => card.kind === 9));
+});
+
+test("a colorless Stone Bridge can fill one separate color slot alongside fixed specials", () => {
+    const deck = createDeck(2, {museum: 4}, false, {manor: 2, temple: 2, stone_bridge: 2});
+    const hands = dealStartingHands(deck, 2, {balanced: true, exactUnique: true, minUnique: 2, handSize: 5});
+    for (const hand of hands)
+        assert.deepEqual(hand.map(card => card.kind).sort(), [0, 4, 5, 9, 9]);
+    assert.equal(deck.length, 0);
+});
+
+test("a shared color shortage rejects the entire deal before consuming cards", () => {
+    const deck = createDeck(2, {}, false, {manor: 8, temple: 1});
+    const original = deck.slice();
+    assert.throws(() => dealStartingHands(deck, 2, {handSize: 2, balanced: true}), /цвет/);
+    assert.deepEqual(deck, original);
+});

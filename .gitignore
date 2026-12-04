@@ -1,4 +1,9 @@
 node_modules/
 package-lock.json
 output/
+/artwork/
+/concepts/
+/.local-host/
+playwright-mcp/
+.playwright-mcp/
 .DS_Store

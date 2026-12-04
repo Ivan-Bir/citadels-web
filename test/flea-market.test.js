@@ -63,6 +63,8 @@ test('Flea Market moves the chosen card before one private draw without spending
     assert.equal(game.room.districtDiscardCount, 1);
     assert.equal(game.room.playerScore[0], 2);
     const publicState = messages.find(message => message.event === 'state').data;
+    assert.deepEqual(publicState.payoutReceipts, [{slot: 0, character: game.room.currentCharacter, district: 'flea_market',
+        sourceId: game.room.playerDistricts[0][0].instanceId, gold: 0, cards: 0, exchanged: 1}]);
     assert.equal(publicState.districtDeck, undefined);
     assert.equal(publicState.districtDiscard, undefined);
     assert.equal(publicState.hand, undefined);
@@ -113,7 +115,9 @@ test('Flea Market works after resources, under a building ban, and despite a com
     setHand(game, [district('market')], 1);
     game.slotEventHandlers['wizard-choose-player'](0, 1);
     game.slotEventHandlers['wizard-choose-card'](0, 0);
-    assert.ok(game.state.players[0].choose);
+    assert.equal(game.state.players[0].choose, null);
+    // Older snapshots retained the emptied preview after the Wizard took the last card.
+    game.state.players[0].choose = [];
     exchange(game);
     assert.equal(game.room.playerDistricts[0][0].actionsUsed.flea_market, 5);
     assert.equal(game.room.playerHand[0], 2);

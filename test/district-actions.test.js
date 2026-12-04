@@ -7,6 +7,155 @@ function fixture(){const x=playingRoom(); const {game}=x;
  game.room.turnId=1;game.room.roundNumber=2;game.room.buildDistricts=5;game.state.alchemistCoins=0;
  return x;}
 function hand(game,cards){game.state.players[0].hand=cards;game.room.playerHand[0]=cards.length;}
+const districtReceipts = messages => messages.filter(message => message.event === "state")
+    .flatMap(message => message.data.payoutReceipts || []).filter(receipt => receipt.district);
+
+test("the Witch collects Tax Collector and Queen bonuses on her own portrait with the actual amounts", () => {
+    for (const [role, tax, neighbor, share, expected] of [
+        ["9_3", 6, 1, false, 6], ["9_3", 6, 1, true, 3], ["9_3", 0, 1, false, 0],
+        ["9_2", 0, 1, false, 3], ["9_2", 0, 1, true, 2], ["9_2", 0, 2, false, 0]
+    ]) {
+        const {game, messages} = fixture();
+        Object.assign(game.room, {currentCharacter: role, currentPlayer: 3, witched: role, witchedstate: 2, tax,
+            banditMarks: share ? {share: role} : {}, tookResource: false});
+        game.state.characterRoles = {"1_2": 0, "4_1": neighbor, [role]: 3};
+        game.room.playerCharacter[neighbor] = ["4_1"];
+        game.state.banditRecipient = 2;
+        game.userEvent(game.room.playerSlots[3], "take-resources", ["coins"]);
+        const payouts = messages.filter(m => m.event === "state").flatMap(m => m.data.payoutReceipts || []).filter(r => r.role === role);
+        assert.deepEqual(payouts, expected ? [{slot: 0, character: "1_2", role, gold: expected, cards: 0}] : []);
+        const lights = messages.flatMap(m => m.data?.roleEffects || []).filter(e => e.type === "queen-neighbor");
+        assert.deepEqual(lights, role === "9_2" && expected ? [{type: "queen-neighbor", slot: 0, character: "1_2", role: "4_1", targetSlot: 1}] : []);
+        if (role === "9_3") assert.equal(game.room.tax, 0);
+    }
+});
+
+test("Emperor transfers the crown once and shows only the resource actually received", () => {
+    for (const [resource, available] of [["coin", true], ["card", true], ["coin", false], ["card", false]]) {
+        const {game, messages} = fixture();
+        game.room.king = 2;
+        game.room.currentCharacter = "4_2";
+        game.state.players[0].action = "emperor-action";
+        game.state.players[1].hand = available ? [district("temple")] : [];
+        game.room.playerHand[1] = game.state.players[1].hand.length;
+        game.room.playerGold[1] = available ? 1 : 0;
+        game.userEvent("host", "emperor-crown", [1, resource]);
+        game.userEvent("host", "emperor-crown", [1, resource]);
+        assert.deepEqual(messages.flatMap(m => m.data?.roleEffects || []), [{
+            type: "emperor-crown", slot: 0, character: "4_2", fromSlot: 2, targetSlot: 1, payment: available ? resource : null
+        }]);
+        assert.deepEqual(messages.flatMap(m => m.data?.payoutReceipts || []), available ? [{
+            slot: 0, character: "4_2", role: "4_2", gold: Number(resource === "coin"), cards: Number(resource === "card")
+        }] : []);
+    }
+});
+
+test("special construction identifies only public departing and arriving instances on success", () => {
+    for (const [event, kind, args, sourceEffect] of [
+        ["build", "necropolis", [0]], ["build", "den_of_thieves", [0]],
+        ["build-necropolis", "necropolis", [1, 0], "necropolis"],
+        ["framework-action", "manor", [0, 1], "framework"],
+        ["framework-action", "necropolis", [0, 1], "framework"],
+        ["build-den-of-thieves", "den_of_thieves", [[1], 0]]
+    ]) {
+        const {game, messages} = fixture();
+        const city = ["market", "framework", "temple"].map(district);
+        const oldSource = city[1], building = district(kind);
+        game.room.playerDistricts[0] = city;
+        hand(game, [building, district("castle")]);
+        game.room.buildDistricts = 0;
+        game.userEvent("host", event, args);
+        assert.ok(!messages.some(message => message.data?.cityAction));
+        game.room.buildDistricts = 1;
+        game.userEvent("host", event, args);
+        game.userEvent("host", "take-resources", ["coins"]);
+        const signals = messages.filter(message => message.event === "state" && message.data.cityAction);
+        assert.equal(signals.length, 1, event);
+        assert.ok(signals[0].target.has("spectator"));
+        const moves = [];
+        if (sourceEffect) moves.push({instanceId: oldSource.instanceId, from: {slot: 0, index: 1}, effect: sourceEffect});
+        moves.push({instanceId: building.instanceId, to: {slot: 0, index: city.length - 1}, effect: kind === "manor" ? "framework" : kind});
+        assert.deepEqual(JSON.parse(JSON.stringify(signals[0].data.cityAction)), {type: "construction", moves});
+        assert.equal(game.getSnapshot().room.cityAction, undefined);
+    }
+});
+
+test("Arsenal snapshots both positions before removal even when the target precedes it in the same city", () => {
+    for (const owner of [0, 1]) {
+        const {game, messages} = fixture();
+        const chest = district("old_chest"), arsenal = district("arsenal");
+        game.room.playerDistricts[0] = [owner === 0 ? chest : district("temple"), arsenal];
+        if (owner === 1) game.room.playerDistricts[1] = [chest];
+        game.userEvent("host", "arsenal-destroy", [owner, 0, 1]);
+        game.userEvent("host", "arsenal-destroy", [owner, 0, 1]);
+        const packets = messages.filter(message => message.data?.cityAction);
+        assert.equal(packets.length, 1);
+        const {sound, cityAction, payoutReceipts} = packets[0].data;
+        assert.equal(sound, "arsenal");
+        assert.equal(cityAction.type, "arsenal");
+        assert.equal(packets[0].data.rankEightAction, null);
+        assert.deepEqual(cityAction.moves.map(move => [move.instanceId, move.from]), [
+            [chest.instanceId, {slot: owner, index: 0}], [arsenal.instanceId, {slot: 0, index: 1}]
+        ]);
+        assert.equal(payoutReceipts[0].sourceId, chest.instanceId);
+    }
+});
+
+test("district activations publish the source and actual signed amounts once for the whole table", () => {
+    const {game, messages} = fixture();
+    const city = ["laboratory", "forgery", "architects_workshop", "museum"].map(district);
+    game.room.playerDistricts[0] = city;
+    game.room.banditShareSlot = 0;
+    game.state.banditRecipient = 1;
+    hand(game, [district("manor"), district("church")]);
+    game.state.districtDeck = [district("market")];
+    game.state.districtDiscard = [];
+    game.userEvent("host", "laboratory-action", [0, 0]);
+    game.userEvent("host", "laboratory-action", [0, 0]);
+    game.userEvent("host", "forgery-action", [1]);
+    game.userEvent("host", "architects-workshop-action", [2]);
+    game.userEvent("host", "museum-action", [0, 3]);
+    const packets = messages.filter(message => message.event === "state" && message.data.payoutReceipts);
+    assert.ok(packets.every(message => message.target.has("spectator")));
+    assert.deepEqual(districtReceipts(messages), city.map((source, index) => ({
+        slot: 0, character: "8_1", district: source.type, sourceId: source.instanceId,
+        ...[{gold: 1, cards: -1}, {gold: -2, cards: 1}, {gold: -3, cards: 0}, {gold: 0, cards: 0, points: 1}][index]
+    })));
+    assert.equal(game.getSnapshot().room.payoutReceipts, undefined);
+});
+
+test("Abbot's coin travels from the richest target once, to the portrait actually using the ability", () => {
+    for (const witched of [false, true]) {
+        const {game, messages} = fixture();
+        game.room.currentCharacter = "5_2";
+        if (witched) Object.assign(game.room, {witched: "5_2", witchedstate: 1});
+        game.state.players[0].action = "abbat-action";
+        game.room.playerGold[1] = 30;
+        for (const target of [0, 2, 1, 1]) game.userEvent("host", "abbat-steal", [target]);
+        const transfers = messages.flatMap(m => m.data?.payoutReceipts || []);
+        assert.deepEqual(transfers, [{slot: 0, character: witched ? "1_2" : "5_2", role: "5_2", fromSlot: 1, gold: 1, cards: 0}]);
+        assert.equal(game.room.playerGold[1], 29);
+    }
+});
+
+test("Cardinal's buyer sees the full payment and only the cards retained after sharing, without revealing a hidden role", () => {
+    const {game, messages} = fixture();
+    game.room.currentCharacter = "5_3";
+    game.state.players[0].action = "cardinal-action";
+    game.room.playerGold[0] = 1;
+    game.room.playerCharacter[1] = [0];
+    game.state.players[1].character = ["8_1"];
+    game.room.banditShareSlot = 1;
+    game.state.banditRecipient = 2;
+    hand(game, ["castle", "church", "market", "temple"].map(district));
+    game.userEvent("host", "cardinal-sell", [1, 0, [1, 2]]);
+    assert.ok(!messages.some(m => m.data?.payoutReceipts));
+    game.userEvent("host", "cardinal-sell", [1, 0, [1, 2, 3]]);
+    const transfers = messages.flatMap(m => m.data?.payoutReceipts || []);
+    assert.deepEqual(transfers.find(effect => effect.role === "5_3"),
+        {slot: 1, character: null, role: "5_3", fromSlot: 0, gold: -3, cards: 2});
+    assert.equal(transfers.find(effect => effect.role === "2_4").cards, 1);
+});
 test('construction uses permanent discount plus every Factory but preserves nominal',()=>{
  const {game}=fixture();game.room.playerDistricts[0]=[district('factory'),district('factory')];
  hand(game,[{...district('museum'),buildDiscount:2}]);game.slotEventHandlers.build(0,0);
@@ -14,15 +163,15 @@ test('construction uses permanent discount plus every Factory but preserves nomi
  assert.equal(game.room.playerDistricts[0][2].buildDiscount,2);
 });
 
-test('city size treats each Monument as two and Catacombs as zero',()=>{
- const {game}=fixture();game.state.maxDistricts=7;
+test('Monuments already worth four city positions leave the next Monument worth one',()=>{
+ const {game}=fixture();game.state.maxDistricts=6;
  game.room.playerDistricts[0]=[district('monument'),district('monument'),district('catacombs')];
  hand(game,[district('monument'),district('catacombs')]);
  game.state.gameRules.duplicateLimit=5;
  game.slotEventHandlers.build(0,0);
- assert.equal(game.room.playerDistricts[0].length,4); // size6, Monument not last
+ assert.equal(game.room.playerScoreDetails[0].citySize,5);
  game.slotEventHandlers.build(0,0);
- assert.equal(game.room.playerDistricts[0].length,5); // Catacombs size remains6
+ assert.equal(game.room.playerScoreDetails[0].citySize,5);
  assert.equal(game.room.ender,null);
  hand(game,[district('manor')]);game.slotEventHandlers.build(0,0);assert.equal(game.room.ender,0);
 });
@@ -116,11 +265,14 @@ test('Mirror pays its own discounted price and permanently copies independent Mu
 });
 
 test('end payouts all use the same initial hand/gold and effective city size',()=>{
- const {game}=fixture();game.room.playerDistricts[0]=[district('poor_house'),district('poor_house'),district('park'),district('park'),district('artisans_court'),district('artisans_court'),district('catacombs')];
+ const {game,messages}=fixture();game.room.playerDistricts[0]=[district('poor_house'),district('poor_house'),district('park'),district('park'),district('artisans_court'),district('artisans_court'),district('catacombs')];
  game.state.turnStartCitySize=7;game.room.playerGold[0]=0;game.room.tookResource=true;
  game.state.characterRoles={};game.state.currentIndCharacter=1;game.room.currentCharacter='1_1';game.room.ender=0;
  game.slotEventHandlers['end-turn'](0);
  assert.equal(game.room.playerGold[0],4);assert.equal(game.room.playerHand[0],4);
+ const effects=districtReceipts(messages);
+ assert.deepEqual(effects.map(r=>[r.character,r.gold,r.cards]),[['1_1',1,0],['1_1',1,0],['1_1',0,2],['1_1',0,2],['1_1',1,0],['1_1',1,0]]);
+ assert.deepEqual(effects.map(r=>r.sourceId),game.room.playerDistricts[0].slice(0,6).map(card=>card.instanceId));
 });
 test('income counts premium basic and each magic school, resources use each mine/observatory',()=>{
  const {game}=fixture();game.room.playerDistricts[0]=[district('citadel'),district('prison'),district('school_of_magic'),district('school_of_magic')];
@@ -143,13 +295,70 @@ test('specific Framework and Arsenal sources are consumed, preserving another co
  game.slotEventHandlers['arsenal-destroy'](0,1,0,1);assert.equal(game.room.playerDistricts[0][0],a0);assert.equal(game.room.playerDistricts[0].length,1);
 });
 
-test('Mirror rejects own city, Theater, excess duplicates and last Monument; ordinary mode stays Mirror',()=>{
+test("Framework consumes the chosen source only after a valid free Mirror copy", () => {
+    const {game, messages} = fixture();
+    const framework = district("framework");
+    const museum = {...district("museum"), instanceId: "original", exposition: [{...district("church"), instanceId: "exhibit"}]};
+    game.room.playerDistricts[0] = [district("framework"), framework];
+    game.room.playerDistricts[1] = [district("theater"), museum];
+    game.room.playerGold[0] = 0;
+    hand(game, [district("mirror_hall")]);
+    const revision = game.room.stateRevision;
+    const choose = (rev, slot, index) => game.userEvent("host", "framework-action", [0, 1, rev, slot, index]);
+    choose(revision - 1, 1, 1);
+    choose(revision, 0, 0);
+    choose(revision, 1, 0);
+    assert.equal(game.room.playerDistricts[0][1], framework);
+    assert.equal(game.room.playerHand[0], 1);
+    choose(revision, 1, 1);
+    choose(revision, 1, 1);
+    const [remaining, copy] = game.room.playerDistricts[0];
+    assert.notEqual(remaining, framework);
+    assert.equal(remaining.type, "framework");
+    assert.equal(copy.type, "museum");
+    assert.notEqual(copy.instanceId, museum.instanceId);
+    assert.notEqual(copy.exposition[0].instanceId, museum.exposition[0].instanceId);
+    assert.ok(game.state.districtDiscard.includes(framework));
+    assert.equal(game.room.playerHand[0], 0);
+    assert.equal(game.room.playerGold[0], 0);
+    assert.equal(game.room.buildDistricts, 4);
+    assert.ok(messages.some(m => m.event === "state" && m.data.mirrorBuild?.instanceId === copy.instanceId && m.data.cityAction?.type === "construction"));
+});
+
+test('Mirror rejects own city, Theater and excess duplicates; ordinary mode stays Mirror',()=>{
  const {game}=fixture();game.room.playerDistricts[0]=[district('manor')];game.room.playerDistricts[1]=[district('theater'),district('manor'),district('monument')];hand(game,[district('mirror_hall')]);
  for(const [slot,index] of [[0,0],[1,0],[1,1]])game.slotEventHandlers['build-mirror'](0,0,slot,index);
  assert.equal(game.room.playerHand[0],1);assert.equal(game.room.playerGold[0],20);
- game.state.maxDistricts=3;game.slotEventHandlers['build-mirror'](0,0,1,2);assert.equal(game.room.playerHand[0],1);
  game.slotEventHandlers['build-mirror'](0,0);assert.equal(game.room.playerDistricts[0][1].type,'mirror_hall');
  assert.equal(game.room.playerGold[0],14);
+});
+test('a Monument built fifth can finish the city for five gold', () => {
+    const {game, messages} = fixture();
+    game.state.maxDistricts = 5;
+    game.room.playerDistricts[0] = ['market', 'tavern', 'temple', 'prison'].map(district);
+    hand(game, [district('monument')]);
+    game.room.playerGold[0] = 4;
+    game.userEvent('host', 'build', [0]);
+    assert.equal(game.room.playerHand[0], 1);
+    game.room.playerGold[0] = 5;
+    game.userEvent('host', 'build', [0]);
+    assert.equal(game.room.playerGold[0], 0);
+    assert.equal(game.room.playerScoreDetails[0].citySize, 5);
+    assert.equal(game.room.ender, 0);
+    assert.ok(messages.some(message => message.event === 'state' && message.data.sound === 'city-complete'));
+});
+test('a Mirror uses the copied Monument’s position in its new city', () => {
+    const {game} = fixture();
+    game.state.maxDistricts = 5;
+    game.room.playerDistricts[1] = ['market', 'tavern', 'temple', 'prison', 'monument'].map(district);
+    game.room.playerDistricts[0] = ['church', 'manor', 'fortress'].map(district);
+    hand(game, [district('mirror_hall')]);
+    game.userEvent('host', 'build-mirror', [0, 1, 4]);
+    assert.equal(game.room.playerDistricts[0][3].type, 'monument');
+    assert.notEqual(game.room.playerDistricts[0][3], game.room.playerDistricts[1][4]);
+    assert.equal(game.room.playerGold[0], 14);
+    assert.equal(game.room.playerScoreDetails[0].citySize, 5);
+    assert.equal(game.room.ender, 0);
 });
 test('exact copy keeps mature wine and used Chamber, ordinary reconstruction resets them',()=>{
  const {game}=fixture();game.room.playerDistricts[1]=[{...district('winery'),wineAge:5},{...district('judicial_chamber'),judicialUsed:true}];
@@ -190,15 +399,102 @@ test('alternative payments build the selected hand instance with its own discoun
  assert.equal(game.room.playerDistricts[0][0].buildDiscount,3);assert.equal(game.state.players[0].hand[0].buildDiscount,undefined);
 });
 
-test('pending Chamber attribution survives destruction and snapshot restoration',()=>{
- const {game}=fixture();game.room.playerDistricts[0]=[district('judicial_chamber'),district('arsenal')];game.room.playerDistricts[1]=[district('manor')];
- game.slotEventHandlers['judicial-chamber-action'](0,0);
- assert.deepEqual(game.room.buildingBanSources,[{ownerSlot:0,sourceSlot:0,sourceIndex:0,round:3}]);
- game.slotEventHandlers['arsenal-destroy'](0,0,0,1);
- assert.deepEqual(game.room.buildingBanSources,[{ownerSlot:0,sourceSlot:null,sourceIndex:null,round:3}]);
- const restored=fixture().game;restored.setSnapshot(JSON.parse(JSON.stringify(game.getSnapshot())));
- assert.deepEqual(restored.room.buildingBanSources,[{ownerSlot:0,sourceSlot:null,sourceIndex:null,round:3}]);
- assert.equal(restored.room.nextRoundBuildingBan,true);
+test('destroying the last pending Chamber with the Arsenal allows construction next round, including after restore', () => {
+    const {game} = fixture();
+    game.room.playerDistricts[0] = [district('judicial_chamber'), district('arsenal')];
+    game.slotEventHandlers['judicial-chamber-action'](0, 0);
+    game.slotEventHandlers['arsenal-destroy'](0, 0, 0, 1);
+    assert.deepEqual(game.room.buildingBanSources, []);
+    const restored = fixture().game;
+    restored.setSnapshot(JSON.parse(JSON.stringify(game.getSnapshot())));
+    assert.equal(restored.room.nextRoundBuildingBan, false);
+    restored.room.tookResource = true;
+    restored.slotEventHandlers['end-turn'](0);
+    assert.equal(restored.room.roundNumber, 3);
+    assert.equal(restored.room.buildingBan, false);
+    while (restored.room.phase === 1)
+        restored.slotEventHandlers['take-character'](restored.room.currentPlayer, 0);
+    const builder = restored.room.currentPlayer;
+    restored.state.players[builder].hand = [district('temple')];
+    restored.room.playerHand[builder] = 1;
+    restored.slotEventHandlers.build(builder, 0);
+    assert.equal(restored.room.playerDistricts[builder][0].type, 'temple');
+});
+
+test('a Warlord who acts later in the same round can cancel a different character’s scheduled ban', () => {
+    const {game} = fixture();
+    game.room.currentCharacter = '7_1';
+    game.state.currentIndCharacter = 7;
+    game.state.characterRoles['8_1'] = 1;
+    game.state.players[1].character = ['8_1'];
+    game.room.playerDistricts[0] = [district('judicial_chamber')];
+    game.slotEventHandlers['judicial-chamber-action'](0, 0);
+    game.slotEventHandlers['take-resources'](0, 'coins');
+    game.slotEventHandlers['end-turn'](0);
+    assert.equal(game.room.currentCharacter, '8_1');
+    assert.equal(game.room.turnId, 2);
+    game.slotEventHandlers.destroy(1, 0, 0);
+    assert.equal(game.room.nextRoundBuildingBan, false);
+    game.slotEventHandlers['take-resources'](1, 'coins');
+    game.slotEventHandlers['end-turn'](1);
+    assert.equal(game.room.roundNumber, 3);
+    assert.equal(game.room.buildingBan, false);
+});
+
+test('sacrificing one of two pending Chambers keeps the other ban; destroying its source next round leaves it in force', () => {
+    const {game} = fixture();
+    game.room.playerDistricts[0] = [district('judicial_chamber'), district('judicial_chamber')];
+    game.slotEventHandlers['judicial-chamber-action'](0, 0);
+    game.slotEventHandlers['judicial-chamber-action'](0, 1);
+    hand(game, [district('necropolis')]);
+    game.slotEventHandlers['build-necropolis'](0, 0, 0);
+    assert.deepEqual(game.room.buildingBanSources, [{ownerSlot: 0, sourceSlot: 0, sourceIndex: 0, round: 3}]);
+    assert.equal(game.room.nextRoundBuildingBan, true);
+    game.room.tookResource = true;
+    game.slotEventHandlers['end-turn'](0);
+    assert.equal(game.room.roundNumber, 3);
+    game.room.phase = 2;
+    game.room.currentPlayer = 1;
+    game.state.players[1].action = 'warlord-action';
+    game.slotEventHandlers.destroy(1, 0, 0);
+    assert.equal(game.room.playerDistricts[0][0].type, 'necropolis');
+    assert.equal(game.room.buildingBan, true);
+    assert.equal(game.room.nextRoundBuildingBan, false);
+    const restored = fixture().game;
+    restored.setSnapshot(JSON.parse(JSON.stringify(game.getSnapshot())));
+    assert.equal(restored.room.buildingBan, true);
+    assert.deepEqual(restored.room.buildingBanSources, [{ownerSlot: 0, sourceSlot: null, sourceIndex: null, round: 3}]);
+});
+
+test('restoring an old pending ban with a known destroyed source cancels it before it starts', () => {
+    const {game} = fixture();
+    game.room.playerDistricts[0] = [district('judicial_chamber')];
+    game.slotEventHandlers['judicial-chamber-action'](0, 0);
+    const snapshot = JSON.parse(JSON.stringify(game.getSnapshot()));
+    snapshot.state.districtDiscard.push(snapshot.room.playerDistricts[0].pop());
+    const restored = fixture().game;
+    restored.setSnapshot(snapshot);
+    assert.equal(restored.room.nextRoundBuildingBan, false);
+    assert.deepEqual(restored.room.buildingBanSources, []);
+    const rebuilt = snapshot.state.districtDiscard.pop();
+    rebuilt.judicialUsed = false;
+    snapshot.room.playerDistricts[1] = [rebuilt];
+    restored.setSnapshot(snapshot);
+    assert.equal(restored.room.nextRoundBuildingBan, false);
+});
+
+test('a legacy unattributed ban stays scheduled when a newer Chamber is activated and destroyed', () => {
+    const {game} = fixture();
+    const snapshot = JSON.parse(JSON.stringify(game.getSnapshot()));
+    delete snapshot.state.pendingBuildingBans;
+    snapshot.state.buildingBanRound = 3;
+    snapshot.room.nextRoundBuildingBan = true;
+    game.setSnapshot(snapshot);
+    game.room.playerDistricts[0] = [district('judicial_chamber'), district('arsenal')];
+    game.slotEventHandlers['judicial-chamber-action'](0, 0);
+    game.slotEventHandlers['arsenal-destroy'](0, 0, 0, 1);
+    assert.equal(game.room.nextRoundBuildingBan, true);
+    assert.deepEqual(game.room.buildingBanSources, []);
 });
 test('killed Emperor cannot activate districts during the out-of-turn crown response',()=>{
  const {game}=fixture();game.room.currentCharacter='0';game.state.players[0].action='emperor-nores-action';
@@ -345,7 +641,7 @@ test('Tower previews retain discounts after the Magician recycles discarded card
  assert.equal(game.state.districtDeck[0],remaining);
 });
 test('Den payment clears discounts only on cards actually discarded after a successful build',()=>{
- const {game}=fixture();const paid=district('manor'),paidSecond=district('church'),kept=district('temple');
+ const {game,messages}=fixture();const paid=district('manor'),paidSecond=district('church'),kept=district('temple');
  paid.buildDiscount=1;paidSecond.buildDiscount=2;kept.buildDiscount=3;
  const den={...district('den_of_thieves'),buildDiscount:4};
  hand(game,[paid,den,paidSecond,kept]);game.room.playerGold[0]=0;
@@ -359,6 +655,7 @@ test('Den payment clears discounts only on cards actually discarded after a succ
  game.room.buildDistricts=5;game.slotEventHandlers['build-den-of-thieves'](0,[0,2,3],1);
  assert.equal(game.room.playerDistricts[0][0],den);assert.equal(den.buildDiscount,4);
  assert.deepEqual(game.state.districtDiscard,[paid,paidSecond]);
+ assert.deepEqual(districtReceipts(messages).map(r=>[r.district,r.gold,r.cards]),[['den_of_thieves',0,-2]]);
  assert.equal(paid.buildDiscount,undefined);assert.equal(paidSecond.buildDiscount,undefined);
  assert.equal(game.state.players[0].hand[0],kept);assert.equal(kept.buildDiscount,3);
  assert.equal(game.room.playerGold[0],0);
@@ -367,4 +664,200 @@ test('Den payment clears discounts only on cards actually discarded after a succ
  game.slotEventHandlers['take-card'](0,game.state.players[0].choose.indexOf(paid));
  const beforeGold=game.room.playerGold[0];game.slotEventHandlers.build(0,1);
  assert.equal(beforeGold-game.room.playerGold[0],3);
+});
+
+test('Old Chest pays its owner once for a successful Warlord destruction and updates Imperial Treasury', () => {
+    const {game, messages} = fixture();
+    const chest = district('old_chest');
+    const treasury = district('imperial_treasury');
+    game.room.playerDistricts[1] = [chest, treasury];
+    game.state.players[0].action = 'warlord-action';
+    game.state.characterRoles['5_1'] = 1;
+    game.userEvent('host', 'destroy', [1, 0]);
+    assert.equal(game.room.playerGold[1], 20);
+    assert.equal(game.room.playerDistricts[1][0], chest);
+
+    delete game.state.characterRoles['5_1'];
+    game.userEvent('host', 'destroy', [1, 0]);
+    game.userEvent('host', 'destroy', [1, 0]);
+    assert.equal(game.room.playerGold[1], 23);
+    assert.equal(game.room.playerGold[0], 20);
+    assert.deepEqual(game.room.playerDistricts[1], [treasury]);
+    assert.deepEqual(game.state.districtDiscard, [chest]);
+    assert.equal(game.room.playerScore[1], treasury.cost + 23);
+    assert.deepEqual(districtReceipts(messages), [{slot: 1, character: null, district: "old_chest",
+        sourceId: chest.instanceId, removedIndex: 0, gold: 3, cards: 0}]);
+});
+
+test('Old Chest pays its new owner when an Arsenal destroys it after a Marshal seizure', () => {
+    const {game} = fixture();
+    const chest = district('old_chest');
+    const arsenal = district('arsenal');
+    game.room.playerDistricts[1] = [chest, arsenal];
+    game.state.players[0].action = 'marshal-action';
+    game.userEvent('host', 'seize-district', [1, 0]);
+    assert.equal(game.room.playerDistricts[0][0], chest);
+    assert.equal(game.room.playerGold[0], 19);
+    assert.equal(game.room.playerGold[1], 21);
+
+    game.room.currentPlayer = 1;
+    game.userEvent('player-1', 'arsenal-destroy', [0, 0, 0]);
+    assert.equal(game.room.playerGold[0], 22);
+    assert.equal(game.room.playerGold[1], 21);
+    assert.deepEqual(game.state.districtDiscard, [chest, arsenal]);
+});
+
+test('Old Chest costs one to build and pays three when sacrificed for Necropolis', () => {
+    const {game} = fixture();
+    const chest = district('old_chest');
+    const necropolis = district('necropolis');
+    hand(game, [chest, necropolis]);
+    game.userEvent('host', 'build', [0]);
+    assert.equal(game.room.playerGold[0], 19);
+    assert.equal(game.room.playerScore[0], 1);
+    game.userEvent('host', 'build-necropolis', [0, 0]);
+    assert.equal(game.room.playerGold[0], 22);
+    assert.deepEqual(game.room.playerDistricts[0], [necropolis]);
+    assert.deepEqual(game.state.districtDiscard, [chest]);
+});
+
+test('Old Chest in hand or in a destroyed Museum gives no destruction reward', () => {
+    const {game} = fixture();
+    const chest = district('old_chest');
+    game.room.playerDistricts[0] = [district('flea_market'), district('museum')];
+    hand(game, [chest]);
+    game.state.districtDeck = [];
+    game.userEvent('host', 'flea-market-action', [0, 0]);
+    assert.equal(game.room.playerGold[0], 20);
+    assert.equal(game.state.players[0].hand[0], chest);
+    game.userEvent('host', 'museum-action', [0, 1]);
+    assert.deepEqual(game.room.playerDistricts[0][1].exposition, [chest]);
+    game.state.players[0].action = 'warlord-action';
+    game.userEvent('host', 'destroy', [0, 1]);
+    assert.equal(game.room.playerGold[0], 17);
+    assert.equal(game.state.districtDiscard[0], chest);
+});
+
+test('income feedback names the contributing instances and actual payout once, including mixed and reduced receipts', () => {
+    for (const [role, city, requestedCards, expected] of [
+        ['4_4', ['manor', 'sloboda', 'school_of_magic', 'tavern'], 2, [2, 1, 0]],
+        ['5_4', ['temple', 'papal_residence', 'school_of_magic', 'manor'], null, [8, 0, 0]],
+        ['6_4', ['market', 'exchange', 'school_of_magic', 'church'], null, [0, 0, 4]],
+        ['8_1', ['citadel', 'prison', 'school_of_magic', 'market'], null, [4, 0, 0]],
+        ['6_1', ['tavern','market','school_of_magic','temple'], null, [2, 0, 0]]
+    ]) {
+        const {game, messages} = fixture();
+        Object.assign(game.room, {currentCharacter: role, incomeAction: true});
+        if (role === '6_1') { game.room.banditShareSlot = 0; game.state.banditRecipient = 1; }
+        if (role === '8_1') { game.room.witched = role; game.room.witchedstate = 1; }
+        game.room.playerDistricts[0] = city.map(district);
+        game.state.districtDeck = [district('castle')]; // Vizier can only actually draw one of the two requested.
+        game.state.districtDiscard = [];
+        const args = requestedCards == null ? ['take-income', [1]] : ['mixed-income', [requestedCards, 1]];
+        game.userEvent('host', ...args);
+        game.userEvent('host', ...args);
+        const events = messages.filter(m => m.event === 'state' && m.data.districtIncome);
+        assert.equal(events.length, 1);
+        assert.ok(events[0].target.has('spectator'));
+        const effect = events[0].data.districtIncome;
+        assert.equal(effect.slot, 0);
+        assert.equal(effect.character, role === '8_1' ? '1_2' : role);
+        assert.equal(effect.turnId, 1);
+        assert.equal(effect.color, Number(role[0]));
+        assert.deepEqual(effect.sources, game.room.playerDistricts[0].slice(0, 3).map(card => card.instanceId));
+        assert.equal(new Set(effect.sources).size, 3);
+        assert.deepEqual([effect.gold, effect.cards, effect.points], expected);
+        assert.doesNotMatch(JSON.stringify(effect), /castle/);
+        assert.equal(game.getSnapshot().room.districtIncome, undefined);
+    }
+});
+
+test('ordinary resource feedback reports only the actual payout, on the receiving character before any handoff', () => {
+    for (const [choice, city, taxed, handoff, gold, cards] of [
+        ['coins', [], false, null, 2, 0],
+        ['coins', ['gold_mine'], true, 'witch', 2, 0],
+        ['card', ['observatory'], false, 'witch', 0, 1],
+        ['card', ['library'], false, 'blackmail', 0, 2],
+        ['card', ['library', 'observatory'], true, null, 0, 2]
+    ]) {
+        const {game, messages} = fixture();
+        const role = game.room.currentCharacter;
+        game.room.playerDistricts[0] = city.map(district);
+        game.state.districtDeck = ['castle', 'harbor', 'market'].map(district);
+        game.state.districtDiscard = [];
+        if (taxed) {
+            game.room.banditShareSlot = 0;
+            game.state.banditRecipient = 2;
+        }
+        if (handoff === 'witch') {
+            game.room.witched = role;
+            game.room.witchedstate = 2;
+            game.state.characterRoles['1_2'] = 1;
+        }
+        if (handoff === 'blackmail') game.room.blackmailed = [role];
+        const payouts = () => messages.filter(message => message.event === 'state' && message.data.resourceGain);
+        game.userEvent('host', 'take-resources', [choice]);
+        if (choice === 'card' && !city.includes('library')) {
+            assert.equal(game.room.phase, 3);
+            assert.equal(payouts().length, 0);
+            for (const index of [-1, 99, '0']) game.userEvent('host', 'take-card', [index]);
+            assert.equal(game.room.playerHand[0], 0);
+            assert.equal(payouts().length, 0);
+            game.userEvent('host', 'take-card', [1]);
+        }
+        game.userEvent('host', 'take-resources', [choice]);
+        assert.equal(payouts().length, 1);
+        assert.deepEqual(payouts()[0].data.resourceGain, {slot: 0, character: role, turnId: 1, gold, cards});
+        assert.ok(payouts()[0].target.has('spectator'));
+        assert.equal(game.getSnapshot().room.resourceGain, undefined);
+        if (handoff === 'witch') assert.equal(payouts()[0].data.currentPlayer, 1);
+    }
+});
+
+test("Spy shows only the resources actually gained on inspection, including on the Witch's portrait", () => {
+    for (const [targetGold, deckSize, kind, witched, gold, cards] of [
+        [1, 2, 4, false, 1, 2], [0, 1, 4, true, 0, 1], [5, 0, 4, false, 3, 0], [5, 3, 6, false, 0, 0]
+    ]) {
+        const {game, messages} = fixture();
+        game.room.currentCharacter = "2_3";
+        if (witched) Object.assign(game.room, {witched: "2_3", witchedstate: 1});
+        game.state.players[0].action = "spy-action";
+        game.state.players[1].hand = ["manor", "castle", "palace"].map(district);
+        game.room.playerHand[1] = 3;
+        game.room.playerGold[1] = targetGold;
+        game.state.districtDeck = Array.from({length: deckSize}, () => district("temple"));
+        game.state.districtDiscard = [];
+        game.userEvent("host", "spy-choose-player", [1, kind]);
+        assert.equal(game.room.phase, 3);
+        game.userEvent("host", "spy-cards-end", []);
+        const looks = messages.filter(m => m.event === "state").flatMap(m => m.data.roleEffects || []);
+        assert.deepEqual(looks.map(e => [e.type, e.slot, e.character]), [["spy-look", 0, witched ? "1_2" : "2_3"]]);
+        const gains = messages.filter(m => m.event === "state" && m.data.payoutReceipts?.some(r => r.role === "2_3"));
+        assert.equal(gains.length, 1);
+        assert.equal(gains[0].data.phase, 3);
+        assert.ok(gains[0].target.has("spectator"));
+        assert.deepEqual(gains[0].data.payoutReceipts, [{slot: 0, character: witched ? "1_2" : "2_3", role: "2_3", gold, cards}]);
+        assert.equal(game.room.playerHand[0], cards);
+        assert.equal(game.room.playerGold[1], targetGold - gold);
+        assert.equal(game.getSnapshot().room.payoutReceipts, undefined);
+    }
+});
+
+test('a Witch handoff shows the ordinary resource and the retained role bonus on their respective portraits', () => {
+    for (const [role, deck, gold, cards] of [
+        ['6_1', [], 1, 0], ['6_4', [], 1, 0], ['7_1', ['market', 'temple'], 0, 1], ['7_1', [], 0, 0]
+    ]) {
+        const {game, messages} = fixture();
+        Object.assign(game.room, {currentCharacter: role, witched: role, witchedstate: 2, banditMarks: {share: role}});
+        game.state.characterRoles['1_2'] = 1;
+        game.state.banditRecipient = 2;
+        game.state.districtDeck = deck.map(district);
+        game.state.districtDiscard = [];
+        game.userEvent('host', 'take-resources', ['coins']);
+        const receipt = messages.find(m => m.event === 'state' && m.data.resourceGain);
+        assert.deepEqual(receipt.data.resourceGain, {slot: 0, character: role, turnId: 1, gold: 2, cards: 0});
+        const expected = gold || cards ? {slot: 1, turnId: 1, character: '1_2', role, gold, cards} : undefined;
+        assert.deepEqual(receipt.data.abilityGain, expected);
+        assert.equal(game.getSnapshot().room.abilityGain, undefined);
+    }
 });

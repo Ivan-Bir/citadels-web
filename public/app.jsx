@@ -18,6 +18,12 @@ function sortDistrictIds(ids) {
     }).map(entry => entry.id);
 }
 
+function setupValueClass(value, standard) {
+    if (!Number.isFinite(value) || !Number.isFinite(standard) || value === standard)
+        return "setup-value-standard";
+    return value < standard ? "setup-value-lower" : "setup-value-higher";
+}
+
 class Player extends React.Component {
     render() {
         const
@@ -98,6 +104,89 @@ function DistrictFace({district, inHand = false}) {
     </div>;
 }
 
+function OriginalCharacterToken({card}) {
+    return <div className="card-item-original" aria-hidden="true"
+        style={{backgroundImage: `url(/citadels/character-tokens/${card}.jpg)`}}/>;
+}
+
+const rankEightMarkPaths = {
+    "8_1": "M3 21l2-12V4h4v4h3V4h3v4h4V4h2v6l-1 11H3Zm11-12-4 6h4l-3 6",
+    "8_2": "M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5",
+    "8_3": "M5 22V3m0 1c5-4 9 4 16 0l-2 5 2 4c-7 4-11-4-16 0",
+    "8_4": "M10 5 3 11l7 6M4 11h9c5 0 7 2 7 7v2"
+};
+
+function rankEightPlayerName(user, slot) {
+    return window.commonRoom.getPlayerName(user) || "Игрок " + (slot + 1);
+}
+
+function rankEightActionHints(action) {
+    const actor = rankEightPlayerName(action.actor, action.actorSlot);
+    const target = rankEightPlayerName(action.target, action.targetSlot);
+    const districtName = type => "«" + CitadelsSetup.districts[type].name + "»";
+    const card = districtName(action.district);
+    const role = CitadelsSetup.characterNames[action.role];
+    const title = (action.byWitch ? "Ведьма (" + role + ")" : role) + " · " + actor;
+    switch (action.role) {
+        case "8_1": return [title, "Разрушен квартал " + card, "Владелец — " + target];
+        case "8_2": return [title, actor + " → " + target + " · " + districtName(action.offeredDistrict),
+            target + " → " + actor + " · " + card];
+        case "8_3": return [title, "Захвачен квартал " + card, target + " → " + actor];
+        case "8_4": return [title, "Квартал " + card + " возвращён в руку", "Владелец — " + target];
+        default: return [];
+    }
+}
+
+function RankEightPlayer({name, slot, character, byWitch = false}) {
+    return <div className="rank-eight-player">
+        <strong data-citadels-name-slot={slot}>{name}</strong>
+        <div className="rank-eight-portraits">
+            <img src={character ? `/citadels/character-tokens/${character}.jpg` : "/citadels/characters/card_back.jpg"}
+                 alt={CitadelsSetup.characterNames[character] || "Скрытая роль"}/>
+            {byWitch && <span className="rank-eight-witch">(<img src="/citadels/character-tokens/1_2.jpg" alt="Ведьма"/>)</span>}
+        </div>
+    </div>;
+}
+
+function RankEightDistrict({type}) {
+    const district = CitadelsSetup.districts[type];
+    return <figure className="rank-eight-district">
+        <img src={district.image || `/citadels/cards/${type}.jpg`} alt=""/>
+        <figcaption>{district.name}</figcaption>
+    </figure>;
+}
+
+function RankEightActionDetails({action}) {
+    const samePlayer = action.actorSlot === action.targetSlot;
+    const exchange = action.role === "8_2";
+    const transfer = exchange || action.role === "8_3";
+    const actor = <RankEightPlayer name={rankEightPlayerName(action.actor, action.actorSlot)} slot={action.actorSlot}
+                                   character={action.role} byWitch={action.byWitch}/>;
+    const target = <RankEightPlayer name={rankEightPlayerName(action.target, action.targetSlot)}
+                                    slot={action.targetSlot} character={action.targetCharacter}/>;
+    const district = <RankEightDistrict type={action.district}/>;
+    const price = action.role !== "8_4" && Number.isInteger(action.paid) && <span
+        className="rank-eight-price"
+        aria-label={"Плата — " + action.paid + " золота"}>
+        {!transfer && <span aria-hidden="true">↓</span>}
+        <b>{action.paid}<img src="/citadels/icons/coin.svg" alt="золота"/></b>
+        {transfer && <span aria-hidden="true">→</span>}
+    </span>;
+    if (exchange) return <div className="rank-eight-details rank-eight-transfer">
+        {actor}<div className="rank-eight-transfer-price">{price}</div>{target}
+        <RankEightDistrict type={action.offeredDistrict}/>
+        <svg viewBox="0 0 24 24" aria-label="Обмен"><path d={rankEightMarkPaths["8_2"]}/></svg>
+        {district}
+    </div>;
+    if (action.role === "8_3") return <div className="rank-eight-details rank-eight-marshal">
+        {actor}{district}<div className="rank-eight-transfer-price">{price}</div>{target}
+    </div>;
+    return <div className="rank-eight-details rank-eight-participants">
+        {price ? <div className="rank-eight-spender">{actor}{price}</div> : actor}
+        {district}{!samePlayer && target}
+    </div>;
+}
+
 class Card extends React.Component {
     constructor(props) {
         super(props);
@@ -119,13 +208,24 @@ class Card extends React.Component {
             this.hideHint();
             return;
         }
-        const x = event.clientX, y = event.clientY;
-        this.setState({hint: {left: x + 16, top: y + 18}}, () => {
+        this.showHintAt(event.clientX, event.clientY);
+    }
+    showHintAt(x, y) {
+        const anchored = !!this.props.rankEightAction;
+        if (anchored && this.state.hint) return;
+        this.setState({hint: anchored ? {left: 0, top: 0, visibility: "hidden"} : {left: x + 16, top: y + 18}}, () => {
             if (!this.hintElement) return;
             const rect = this.hintElement.getBoundingClientRect();
+            let left = x + 16, top = y + rect.height + 18 < window.innerHeight - 8 ? y + 18 : y - rect.height - 12;
+            if (anchored) {
+                const token = this.cardElement.getBoundingClientRect();
+                const beside = token.left >= rect.width + 18 && window.innerWidth > 750;
+                left = beside ? token.left - rect.width - 10 : token.right - rect.width;
+                top = beside ? token.top + (token.height - rect.height) / 2 : token.bottom + 8;
+            }
             this.setState({hint: {
-                left: Math.max(8, Math.min(x + 16, document.documentElement.clientWidth - rect.width - 8)),
-                top: Math.max(8, y + rect.height + 18 < window.innerHeight - 8 ? y + 18 : y - rect.height - 12)
+                left: Math.max(8, Math.min(left, document.documentElement.clientWidth - rect.width - 8)),
+                top: Math.max(8, Math.min(top, window.innerHeight - rect.height - 8))
             }});
         });
     }
@@ -147,16 +247,17 @@ class Card extends React.Component {
             type = this.props.type,
             isCharacter = type === "character",
             data = this.props.game.state,
+            portraitState = (this.props.portrait && data.finishingRound) || data,
             originalCard = this.props.card,
             isToken = this.props.isToken,
-            isGallery = this.props.isGallery,
-            card = (originalCard === "1_2" && data.witchedstate === 1 && !isToken && !isGallery) ? data.witched : originalCard,
+            isSetupPreview = this.props.isSetupPreview,
+            card = (originalCard === "1_2" && portraitState.witchedstate === 1 && !isToken && !isSetupPreview) ? portraitState.witched : originalCard,
             cardType = card.type,
             district = !isCharacter && CitadelsSetup.districts[cardType],
             customFace = district && district.image && !district.fullCardImage,
-            getBackgroundImage = (isToken, useOriginalCard) => `url(/citadels/${isToken ? "character-tokens" : (isCharacter ? "characters" : "cards")}/${
+            getBackgroundImage = (isToken) => `url(/citadels/${isToken ? "character-tokens" : (isCharacter ? "characters" : "cards")}/${
                 isCharacter
-                    ? (card !== "0_1" ? (useOriginalCard ? originalCard : card) : "card_back")
+                    ? (card !== "0_1" ? card : "card_back")
                     : cardType || "card_back"
             }.jpg)`,
             backgroundImage = customFace ? undefined : district && district.fullCardImage ? `url(${district.image})` : getBackgroundImage(isToken),
@@ -166,7 +267,7 @@ class Card extends React.Component {
             magistrateNotChosen = data.player && data.player.action === 'magistrate-action' && data.cardChosen.indexOf(card) > 0 && !isToken,
             diplomatCard = data.player && data.player.action === 'diplomat-action' && this.props.play && !isCharacter
                 && data.cardChosen[0] === this.props.slot && data.cardChosen[1] === this.props.id,
-            currentCharacter = data.currentCharacter === card && isToken,
+            currentCharacter = isToken && (data.phase === 2 || data.phase === 3) && data.currentCharacter === card,
             isSecretVault = card.type === "secret_vault",
             decorationCount = card.decoration === true ? 1 : (card.decoration || 0);
         const sourceSelected = this.props.play && this.props.slot === data.userSlot && data.districtSource === this.props.id;
@@ -182,6 +283,9 @@ class Card extends React.Component {
         const spentBan = this.props.play && card.type === "judicial_chamber" && card.judicialUsed && !activeBan && !pendingBan;
         const discount = !isCharacter && !isSecretVault && !this.props.play && Number.isFinite(card.buildDiscount) ? Math.max(0, card.buildDiscount) : 0;
         const markers = <>
+            {this.props.setupCopies > 1 && <span className={cs("setup-stack-count", {"setup-stack-comparison": this.props.setupStandardCopies !== undefined})} aria-hidden="true">×{this.props.setupStandardCopies === undefined ? this.props.setupCopies : <SetupValue value={this.props.setupCopies} standard={this.props.setupStandardCopies}/>}</span>}
+            {this.props.inHand && data.phase > 0 && data.player?.shamanGiftIndex === this.props.id
+                ? <span aria-hidden="true" className={"shaman-gift-glint shaman-kind-" + CitadelsSetup.getDistrictType(card)}/> : null}
             {discount > 0 ? <span className="district-discount-marker" aria-label={"Постоянная скидка на строительство: " + discount}>
                 <span className="district-discount-coin" aria-hidden="true"/><strong>−{discount}</strong>
             </span> : null}
@@ -190,21 +294,39 @@ class Card extends React.Component {
                 <i className="material-icons" aria-hidden="true">{activeBan ? "gavel" : pendingBan ? "hourglass_full" : "lock"}</i>
             </span> : null}
         </>;
-        const targetPreview = this.props.play ? game.getRankEightTarget(this.props.slot, this.props.id) : null;
+        const targetPreview = this.props.play
+            ? game.getRankEightTarget(this.props.slot, this.props.id) || game.getRestorerTarget(this.props.slot, this.props.id)
+            : null;
         const mirrorTarget = data.userAction === "mirror_hall" && this.props.play ? game.getMirrorTargetStatus(this.props.slot, this.props.id) : null;
         const handBuildBlocked = this.props.inHand && game.isHandBuildTargetBlocked(this.props.id);
-        const hints = [];
+        const handBuild = this.props.inHand && game.getHandBuildStatus(this.props.id);
+        const hints = this.props.rankEightAction ? rankEightActionHints(this.props.rankEightAction) : [];
+        if (activeAssignment && card.type === "conspirators_house" && this.props.slot === data.userSlot) {
+            for (const target of data.player?.conspiratorTargets || []) {
+                if (target.sourceIndex === this.props.id)
+                    hints.push("Выбранный персонаж — " + CitadelsSetup.characterNames[target.characterId]);
+            }
+        }
+        if (Number.isInteger(this.props.rankEightAction?.paid)) hints.push("Плата — " + this.props.rankEightAction.paid + " золота");
         if (mirrorTarget && mirrorTarget.reason) hints.push(mirrorTarget.reason);
         if (targetPreview) {
             if (targetPreview.reason) hints.push(targetPreview.reason);
             if (targetPreview.cost != null) hints.push("Плата: " + targetPreview.cost + " золота");
-            else if (!targetPreview.reason && targetPreview.details) hints.push(targetPreview.details);
+            if (targetPreview.reserve != null) hints.push("Нужен запас " + targetPreview.reserve + " золота. Владелец получит " + targetPreview.compensation + " из банка.");
+            if (targetPreview.details && (!targetPreview.reason || targetPreview.reserve != null)) hints.push(targetPreview.details);
         }
         if (this.props.play && card.type === "winery") hints.push("Выдержка: " + (card.wineAge || 0) + "/5" + (card.wineAge >= 5 ? " · +3 очка" : ""));
-        if (this.props.play && card.type === "judicial_chamber") hints.push(activeBan ? "Запрет строительства действует в этом раунде" : pendingBan ? "Запрет строительства начнётся в следующем раунде" : card.judicialUsed ? "Способность использована" : "Запрет доступен");
+        if (this.props.play && card.type === "judicial_chamber") {
+            const previewDestruction = targetPreview && data.player.action === "warlord-action" && data.buildingBan;
+            if (previewDestruction) hints.push("После разрушения Палаты действующий запрет на строительство сохранится до конца раунда.");
+            if (!activeBan || !previewDestruction)
+                hints.push(activeBan ? "Запрет строительства действует в этом раунде" : pendingBan ? "Запрет строительства начнётся в следующем раунде" : card.judicialUsed ? "Способность использована" : "Запрет доступен");
+        }
+        const districtGlows = (this.props.districtEffects || []).map(effect => <span key={effect.id} aria-hidden="true"
+            className={"income-source-glow " + districtEffectColor(effect.district)}/>);
         return (
             <div className={cs(type, "card-item", {
-                "card-chosen": cardChosen || blackmailedChosen || diplomatCard,
+                "card-chosen": this.props.selected || cardChosen || blackmailedChosen || diplomatCard,
                 "card-not-chosen": magistrateNotChosen,
                 "card-wizard": card.wizard,
                 "current-character": currentCharacter,
@@ -217,29 +339,45 @@ class Card extends React.Component {
                 "judicial-pending": !!pendingBan,
                 "judicial-spent": !!spentBan,
                 "hand-card": !!this.props.inHand,
+                "hand-can-build": handBuild && !handBuild.reason && !handBuild.requiresFramework && !handBuildBlocked
+                    && (!data.userAction || data.userAction === "framework"),
                 "has-build-discount": discount > 0,
                 "district-copy-unavailable": !!(mirrorTarget && !mirrorTarget.available) || !!handBuildBlocked || !!(targetPreview && !targetPreview.available),
-                "witched-state": !isGallery && !isToken && data.witchedstate === 1 && originalCard === data.witched
+                "witched-state": !isSetupPreview && !isToken && portraitState.witchedstate === 1 && originalCard === portraitState.witched
             })}
                  ref={node => this.cardElement = node}
                  style={{backgroundImage}}
                  data-mirror-start={mirrorAnimation ? mirrorAnimation.startedAt : undefined}
-                 aria-label={district ? district.name : undefined}
-                 title={this.props.inHand ? game.getHandBuildHint(this.props.id) : undefined}
+                 data-city-card={this.props.play ? card.instanceId : undefined}
+                 aria-label={this.props.rankEightAction ? hints.join(". ") : isCharacter ? CitadelsSetup.characterNames[card] :
+                     this.props.setupCopies > 1 ? district.name + ", количество: " + this.props.setupCopies : district?.name}
+                 tabIndex={this.props.rankEightAction ? 0 : undefined}
+                 onFocus={this.props.rankEightAction ? event => {
+                     const rect = event.currentTarget.getBoundingClientRect();
+                     this.showHintAt(rect.left, rect.bottom);
+                 } : undefined}
+                 onBlur={this.props.rankEightAction ? this.hideHint : undefined}
+                 onKeyDown={this.props.rankEightAction ? event => { if (event.key === "Escape") this.hideHint(); } : undefined}
+                 title={this.props.inHand ? game.getHandBuildHint(this.props.id, handBuild) : undefined}
                  onMouseMove={!this.props.inHand && hints.length ? event => this.moveHint(event) : undefined}
                  onMouseLeave={this.hideHint}
                  onPointerDown={(e) => {this.hideHint(); if (card !== "0_1") game.handleCardPress(e);}}
                  onClick={(e) => game.handleCardClick(e, this.props.onClick)}>
                 {customFace ? <DistrictFace district={district} inHand={this.props.inHand}/> : null}
+                {this.props.incomeSource && <span key={this.props.incomeSource.turnId} aria-hidden="true"
+                    className={"income-source-glow income-color-" + this.props.incomeSource.color}/>}
+                {districtGlows}
                 {this.renderMirrorTransformation(mirrorAnimation, card.instanceId)}
                 {card !== "0_1" ? (<div className="card-zoom-button material-icons"
-                                        onPointerDown={(e) => game.handleCardZoomClick(e)}
+                                        onPointerDown={(e) => {this.hideHint(); game.handleCardZoomClick(e);}}
                                         onClick={(e) => {e.stopPropagation(); e.preventDefault();}}>search</div>) : ""}
                 {card !== "0_1" ? (<div className={`card-item-zoomed`}
                                         style={{backgroundImage: backgroundImageZoomed}}>
                     {customFace ? <DistrictFace district={district} inHand={this.props.inHand}/> : null}
                     {this.renderMirrorTransformation(mirrorAnimation, card.instanceId)}
+                    {districtGlows}
                     {markers}
+                    {originalCard !== card && <OriginalCharacterToken card={originalCard}/>}
                 </div>) : ""}
                 {markers}
                 {decorationCount ? <div className="decoration-coin" style={{top: `${20 * card.cost}px`}}>
@@ -254,11 +392,12 @@ class Card extends React.Component {
                     <i className="material-icons">content_copy</i> {card.exposition.length}
                 </div> : ""}
                 {!this.props.inHand && this.state.hint && hints.length ? ReactDOM.createPortal(
-                    <div role="tooltip" className="card-cursor-tooltip" ref={element => this.hintElement = element} style={this.state.hint}>
-                        {hints.filter(Boolean).map((hint, index) => <div key={index}>{hint}</div>)}
+                    <div role="tooltip" className={cs("card-cursor-tooltip", {"rank-eight-tooltip": this.props.rankEightAction})}
+                        ref={element => this.hintElement = element} style={this.state.hint}>
+                        {this.props.rankEightAction ? <RankEightActionDetails action={this.props.rankEightAction}/>
+                            : hints.filter(Boolean).map((hint, index) => <div key={index}>{hint}</div>)}
                     </div>, document.body) : null}
-                {originalCard !== card ? <div className="card-item-original"
-                                              style={{"background-image": getBackgroundImage(true, true)}}/> : ""}
+                {originalCard !== card && !this.props.portrait && <OriginalCharacterToken card={originalCard}/>}
             </div>
         );
     }
@@ -297,6 +436,93 @@ class TimerDisplay extends React.Component {
     }
 }
 
+function districtEffectColor(type) {
+    if (["architects_workshop", "museum", "flea_market"].includes(type)) return "resource-special";
+    return ["park", "forgery", "den_of_thieves"].includes(type) ? "resource-cards" : "resource-gold";
+}
+
+class PayoutLayer extends React.Component {
+    componentDidMount() {
+        this.fitAmounts();
+        this.resize = new ResizeObserver(() => {
+            if (this.layer && this.layer.clientWidth !== this.width) this.fitAmounts();
+        });
+        this.resize.observe(this.layer);
+    }
+
+    componentWillUnmount() {
+        this.resize.disconnect();
+    }
+
+    getSnapshotBeforeUpdate() {
+        return new Map(Array.from(this.layer.children, row =>
+            [row, {bounds: row.firstElementChild.getBoundingClientRect(), text: row.textContent}]));
+    }
+
+    componentDidUpdate(_props, _state, previous) {
+        const rows = Array.from(this.layer.children);
+        if (rows.length === previous.size && rows.every(row => previous.get(row)?.text === row.textContent)) return;
+        this.fitAmounts();
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        for (const row of rows) {
+            const before = previous.get(row)?.bounds;
+            if (!before) continue;
+            const position = row.firstElementChild;
+            position.getAnimations?.().forEach(animation => animation.cancel());
+            const after = position.getBoundingClientRect();
+            const dx = before.left - after.left + (before.width - after.width) / 2;
+            const scale = after.width ? before.width / after.width : 1;
+            if (!reduced && before.width && (Math.abs(dx) > .5 || Math.abs(scale - 1) > .01))
+                position.animate?.([{transform: `translateX(${dx}px) scale(${scale})`}, {transform: "none"}], {duration: 160, easing: "ease-out"});
+        }
+    }
+
+    fitAmounts() {
+        const layer = this.layer, rows = Array.from(layer.children);
+        this.width = layer.clientWidth;
+        layer.style.removeProperty("--payout-font-size");
+        if (!rows.length || !this.width) return;
+        // Measure the full labels, including their icons, before fitting them on one centerline.
+        const naturalWidth = rows.reduce((sum, row) => sum + row.getBoundingClientRect().width, 0);
+        const available = Math.max(1, this.width - (rows.length - 1) * parseFloat(getComputedStyle(layer).columnGap));
+        if (naturalWidth > available) {
+            const baseSize = parseFloat(getComputedStyle(rows[0].querySelector(".income-amount")).fontSize);
+            layer.style.setProperty("--payout-font-size", (baseSize * available / naturalWidth) + "px");
+        }
+    }
+
+    render() {
+        return <div className="payout-layer" ref={node => this.layer = node}>{this.props.children}</div>;
+    }
+}
+
+function PayoutAmount({income, source = "district", order = income.order}) {
+    const cards = {count: income.cards, label: "Карт", icon: "card"}, gold = {count: income.gold, label: "Золота", icon: "coin"};
+    const resources = (income.district || income.role === "5_3" ? [gold, cards] : [cards, gold]).concat({count: income.points, label: "Особых очков"})
+        .filter(resource => resource.count).map(resource => ({...resource, amount: (resource.count > 0 ? "+" : "−") + Math.abs(resource.count)}));
+    if (income.exchanged) resources.push({amount: String(income.exchanged), label: "Заменено карт", icon: "card-exchange"});
+
+    let effectClass = "income-color-" + income.color;
+    if (source !== "district") effectClass = income.gold ? "resource-gold" : "resource-cards";
+    if (["6_1", "6_2", "6_4"].includes(income.role)) effectClass = "resource-trade";
+    if (Number.isInteger(income.fromSlot)) effectClass = "income-color-5";
+    if (income.district && !income.exchanged) effectClass = income.district === "architects_workshop" ? "resource-gold" : districtEffectColor(income.district);
+    if (income.points && !income.gold && !income.cards) effectClass = "resource-special";
+    const spyGain = income.role === "2_3";
+    const glow = (!income.district || income.exchanged) && source !== "district" && source !== "token" && !spyGain;
+    return <div style={{order}} className={cs("income-flight", effectClass, {"resource-payout": glow, "ability-payout": source === "ability" || spyGain,
+        "receipt-payout": source === "receipt", "tax-payout": source === "token"})}>
+        <span className="payout-position">
+            <span className="income-amount" role="img" aria-label={resources.map(({label, amount}) => label + " " + amount).join(", ")}>
+                {resources.map(({label, amount, icon}) => <span key={label} className="income-resource">
+                    {amount}{icon ? <img src={`/citadels/icons/${icon}.svg`} width={icon === "card" ? 203 : 170} height={icon === "card" ? 269 : 170} alt=""/> : <small>оч.</small>}
+                </span>)}
+            </span>
+        </span>
+        {glow && <span className="resource-payout-glow" aria-hidden="true"/>}
+    </div>;
+}
+
 class PlayerSlot extends React.Component {
     render() {
         const
@@ -305,7 +531,9 @@ class PlayerSlot extends React.Component {
             game = this.props.game,
             player = data.playerSlots[slot],
             districts = game.getDisplayedDistricts(slot),
-            character = player === data.userId && data.player ? data.player.character : data.playerCharacter[slot],
+            portraits = data.finishingRound || data,
+            ownRoles = data.finishingRound ? (data.finishingRound.viewerSlot === slot && data.finishingRound.ownRoles) : data.player?.character,
+            character = player === data.userId && ownRoles ? ownRoles : portraits.playerCharacter[slot],
             magicianAction = data.player && data.player.action === 'magician-action' && data.phase === 2,
             theaterAction = data.player && data.player.action === 'theater-action' && data.phase === 1.5 && data.playerChosen === null,
             wizardAction = data.player && data.player.action === 'wizard-player-action' && data.phase === 2,
@@ -315,9 +543,22 @@ class PlayerSlot extends React.Component {
             spyAction = data.player && data.player.action === 'spy-action' && data.phase === 2,
             maxMoney = Math.max(...Object.values(data.playerGold)),
             isBigMoney = data.playerGold[slot] === maxMoney && data.playerGold[data.userSlot] !== maxMoney,
-            playerChosen = data.playerChosen === slot,
+            playerChosen = data.playerChosen === slot || data.puppeteerTarget?.slot === slot,
+            swapMark = (portraits.puppeteerMarks || []).find(mark => mark.slot === slot),
+            income = data.incomeEffect?.slot === slot ? data.incomeEffect : null,
+            resource = data.resourceEffect?.slot === slot ? data.resourceEffect : null,
+            ability = data.abilityEffect?.slot === slot ? data.abilityEffect : null,
+            receipts = (data.receiptEffects || []).filter(receipt => receipt.slot === slot),
+            payment = data.emperorPayment,
+            pendingAmount = payment?.slot === slot ? -1 : payment?.targetSlot === slot ? 1 : 0,
+            portraitReceipts = receipts.filter(receipt => receipt.gold || receipt.cards || receipt.points || receipt.exchanged),
+            previousRoles = [...new Set(receipts.filter(receipt => receipt.role === "2_3" || receipt.gold || receipt.cards || receipt.points || receipt.exchanged)
+                .filter(receipt => receipt.character ? !character?.includes(receipt.character) : !character?.length)
+                .map(receipt => receipt.character || "0_1"))],
             score = data.playerScore[slot],
             isMyTurn = slot === data.currentPlayer,
+            showRemoval = data.userId === data.hostId && CitadelsSetup.canShowSlotRemoval(data, slot),
+            removalBlock = showRemoval && CitadelsSetup.getSlotRemovalBlock(data, slot),
             winnerPlayers = data.winnerPlayers || [],
             isWinner = slot === data.winnerPlayer || winnerPlayers.includes(slot);
         return (
@@ -325,6 +566,8 @@ class PlayerSlot extends React.Component {
                 "my-turn": isMyTurn,
                 "winner": isWinner,
                 "player-chosen": playerChosen,
+                "puppeteer-selected": data.puppeteerTarget?.slot === slot,
+                "puppeteer-swapped": !!swapMark,
                 "hasCrown": data.king === slot,
                 "seer-return": slot === data.seerReturnSlot,
                 "target": slot === data.targetSlot
@@ -332,17 +575,52 @@ class PlayerSlot extends React.Component {
                 <div className="profile">
                     <div className="profile-bg"/>
                     <div className='profile-head'>
-                        <div className="profile-name">
+                        <div className={cs("citadels-profile-name", {"with-slot-removal": showRemoval})} data-citadels-name-slot={slot}>
+                            {player === null && isMyTurn && data.phase > 0 && data.userId === data.hostId ?
+                                <button type="button" className="skip-empty-turn" title="Скип хода" aria-label="Скип хода"
+                                        onClick={() => game.socket.emit("skip-empty-turn", slot, data.stateRevision)}>
+                                    <i className="material-icons" aria-hidden="true">block</i>
+                                </button> : null}
                             <Player id={player} data={data} slot={slot}
                                     game={game}
                                     handlePlayerJoin={(slot) => game.handlePlayerJoin(slot)}/>
+                            {showRemoval && <span className="citadels-slot-removal" tabIndex={removalBlock ? 0 : undefined}
+                                aria-label={removalBlock ? "Удалить слот" : undefined}
+                                aria-describedby={removalBlock ? "slot-removal-reason-" + slot : undefined}>
+                                <button type="button" title="Удалить слот" aria-label="Удалить слот" disabled={!!removalBlock} onClick={() => {
+                                    const revision = data.stateRevision;
+                                    popup.confirm({content: "Удалить слот " + (slot + 1) + "? Город и рука уйдут в сброс. Вернуть слот в эту партию будет нельзя.",
+                                        default_btns: {ok: "Удалить", cancel: "Отмена"}},
+                                        evt => evt.proceed && game.socket.emit("remove-empty-slot", slot, revision));
+                                }}><svg className="citadels-sweep-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+                                    stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                                    <g className="citadels-sweep-broom">
+                                        <path d="m18 3-7 9M9 10l5 4-2 3-5-4z"/>
+                                        <path d="m7 13 5 4-2 5-8-6z" fill="currentColor" fillOpacity=".25"/>
+                                        <path d="m7 16-2 2m4 0-2 2"/>
+                                    </g>
+                                    <path className="citadels-sweep-dust" d="M16 18h5m-6 3h3"/>
+                                </svg></button>
+                                {removalBlock && <span role="tooltip" className="citadels-slot-removal-reason"
+                                    id={"slot-removal-reason-" + slot}>{removalBlock}</span>}
+                            </span>}
                         </div>
                         {data.timer && data.timer.ownerSlot === slot ? <TimerDisplay data={data}/> : null}
                     </div>
                     <div className="characters-list">
-                        {character && character.map((card, id) => (
-                            <div className="character-container">
-                                <Card key={id} card={card ? card : `0_1`} type="character" game={game}/>
+                        {[...(character || []), ...previousRoles].map((card, id) => (
+                            <div className={cs("character-container", {"payout-previous-role": id >= (character?.length || 0)})}
+                                 data-character={card || undefined} key={card || "hidden-" + id}>
+                                <Card card={card || "0_1"} type="character" game={game} portrait/>
+                                {card === "1_2" && portraits.witchedstate === 1 && <OriginalCharacterToken card={card}/>}
+                                <PayoutLayer>
+                                    {income && income.character === card && <PayoutAmount key={"income-" + income.turnId} income={income} order={game.payouts.get("incomeEffect")?.order}/>}
+                                    {resource && resource.character === card && <PayoutAmount key={"resource-" + resource.turnId} income={resource} source="resource" order={game.payouts.get("resourceEffect")?.order}/>}
+                                    {ability && ability.character === card && <PayoutAmount key={"ability-" + ability.turnId} income={ability} source="ability" order={game.payouts.get("abilityEffect")?.order}/>}
+                                    {portraitReceipts.filter(receipt => receipt.character ? receipt.character === card :
+                                        character?.length ? id === 0 : card === "0_1").map(receipt =>
+                                        <PayoutAmount key={receipt.id} income={receipt} source="receipt"/>)}
+                                </PayoutLayer>
                             </div>
                         ))}
                         {magicianAction && slot != data.userSlot ?
@@ -351,8 +629,18 @@ class PlayerSlot extends React.Component {
                         {theaterAction && slot != data.userSlot ?
                             <button onClick={() => game.handleTheater(slot, [])}>Обменяться персонажем</button>
                             : null}
+                        {game.isPuppeteerTarget(slot) ?
+                            <button onClick={() => game.handlePuppeteerTarget(slot)}>
+                                {playerChosen ? "Снять выбор" : data.puppeteerTarget ? "Выбрать вторым" : "Выбрать для обмена"}
+                            </button> : null}
+                        {!data.userAction && game.canPredictPuppeteerRole(slot) ?
+                            <button onClick={() => game.handlePuppeteerPrediction(slot)}>Предсказать</button> : null}
                         {wizardAction && slot != data.userSlot && data.playerHand[slot] ?
                             <button onClick={() => game.handleWizard(slot)}>Отобрать карту</button>
+                            : null}
+                        {data.player && data.player.action === "shaman-target" && data.phase === 2
+                            && data.currentPlayer === data.userSlot && slot !== data.userSlot && data.playerHand[slot] > 0 ?
+                            <button onClick={() => game.socket.emit("shaman-target", slot, data.turnId)}>Посмотреть руку</button>
                             : null}
                         {emperorAction && slot != data.userSlot && slot != data.king ?
                             <button onClick={() => game.handleEmperor(slot, null)}>Отдать корону</button>
@@ -367,32 +655,42 @@ class PlayerSlot extends React.Component {
                             <button onClick={() => game.handleCardinalActionPlayer(slot)}>Выбрать покупателя</button>
                             : null}
                     </div>
+                    {swapMark?.predicted && <span className={cs("puppeteer-prediction", {revealed: !!swapMark.guess})}
+                        role="img" aria-label={swapMark.guess ? "Предсказание Кукловода — " + CitadelsSetup.characterNames[swapMark.guess] : "Закрытое предсказание Кукловода"}>
+                        <img src="/citadels/character-tokens/1_4.jpg" alt=""/>
+                        {swapMark.guess && <img className="prediction-face" src={`/citadels/character-tokens/${swapMark.guess}.jpg`} alt=""/>}
+                    </span>}
                     {data.playerCharacter[slot] ?
                         <div className='resources'>
                             <div className="rs-block gold">
-                                <div className="resource-count">{data.playerGold[slot] || 0}</div>
+                                <div className="resource-count">{Math.max(0, (data.playerGold[slot] || 0) + (payment?.payment === "coin" ? pendingAmount : 0))}</div>
                             </div>
                             <div className="rs-block hand">
-                                <div className="resource-count">{data.playerHand[slot] || 0}</div>
+                                <div className="resource-count">{Math.max(0, (data.playerHand[slot] || 0) + (payment?.payment === "card" ? pendingAmount : 0))}</div>
                             </div>
                             {data.king == slot ?
-                                <div className="profile-crown"></div>
+                                <div className="profile-crown"><img src="/citadels/icons/crown.svg" alt=""/></div>
                                 : null}
                         </div>
                         : null}
 
                 </div>
+                {data.phase > 0 && player != null &&
+                    <CitadelsEmoteUI.Seat key={player} user={player} slot={slot} own={player === data.userId}/>}
                 <div className='districts'>
                     <div className="districts-bg"/>
                     <div className='cards-list' style={{"--city-card-gaps": Math.max(1, (districts || []).length - 1)}}>
                         {districts && districts.map((card, id) => (
                             <Card key={card.instanceId || id} id={id} card={card} type="card" game={game} slot={slot} play={true}
+                                  incomeSource={income?.sources.includes(card.instanceId) ? income : null}
+                                  districtEffects={receipts.filter(receipt => receipt.district && receipt.district !== "den_of_thieves"
+                                      && (receipt.sourceId === card.instanceId || receipt.sources?.includes(card.instanceId)))}
                                   onClick={card.scoreOnly ? undefined : () => game.handleClickBuilding(slot, id)}/>
                         ))}
                     </div>
-                    {score !== undefined && score !== null && player !== null ?
+                    {score != null ?
                         <div className="score-block">
-                            <div className="score">Очки: {score} <CityScoreHelp data={data} slot={slot}/></div>
+                            <div className="score"><span>Очки: {score}</span><CityScoreHelp data={data} slot={slot}/></div>
                         </div>
                         : null}
                 </div>
@@ -482,6 +780,44 @@ class CityScoreHelp extends SetupHelp {
     }
 }
 
+function BasicDeckTabs({id, panelId, group, summary, standard, onSelect}) {
+    const groups = CitadelsSetup.groups.filter(item => item.type !== 0);
+    function moveFocus(event, index) {
+        const next = {
+            ArrowRight: (index + 1) % groups.length,
+            ArrowLeft: (index + groups.length - 1) % groups.length,
+            Home: 0, End: groups.length - 1
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        event.currentTarget.parentElement.children[next].focus();
+        onSelect(groups[next].type);
+    }
+    return <div className="basic-deck-tabs" role="tablist" aria-label="Типы базовых кварталов">
+        {groups.map((item, index) =>
+            <button key={item.type} id={id + "-tab-" + item.type} type="button" role="tab"
+                    className={"basic-deck-tab district-kind-" + item.type}
+                    aria-selected={group === item.type} aria-controls={panelId}
+                    tabIndex={group === item.type ? 0 : -1}
+                    onClick={() => onSelect(item.type)} onKeyDown={event => moveFocus(event, index)}>
+                {item.name} {standard ? <SetupValue value={summary?.byType[item.type]} standard={standard.byType[item.type]}>{summary ? summary.byType[item.type] : "—"}</SetupValue> : <span>{summary ? summary.byType[item.type] : "—"}</span>}
+            </button>)}
+    </div>;
+}
+
+function SetupValue({value, standard, children}) {
+    return <span className={setupValueClass(value, standard)}>{children ?? value}</span>;
+}
+
+function SetupDeckTotals({summary}) {
+    const defaults = CitadelsSetup.getDefaultSetup();
+    const standard = CitadelsSetup.getDeckSummary(defaults.districts.basic, defaults.districts.unique);
+    return <div><strong>Всего кварталов: <SetupValue value={summary.total} standard={standard.total}/></strong>
+        <div className="basic-deck-breakdown">Базовых: <SetupValue value={summary.basic} standard={standard.basic}/>
+            {" · Особых: "}<SetupValue value={summary.unique} standard={standard.unique}/></div>
+    </div>;
+}
+
 function SetupNumberInput({id, value, label, min = 0, max = Number.MAX_SAFE_INTEGER, disabled, invalid, onChange}) {
     let input;
     const step = direction => {
@@ -505,29 +841,27 @@ class CreateGamePanel extends React.Component {
         super(props);
         this.draftStore = CitadelsSetup.createDraftStore(() => window.sessionStorage, props.data.userId);
         this.backgroundStore = CitadelsSetup.createBackgroundStore(() => window.sessionStorage, props.data.userId);
-        const draft = !props.galleryMode && props.data.phase === 0 && props.data.userId === props.data.hostId
+        const draft = props.data.phase === 0 && props.data.userId === props.data.hostId
             ? this.draftStore.read(props.game && props.game.roomId) : null;
-        const saved = !props.galleryMode && (draft ? draft.setup
-            : CitadelsSetup.getDefaultSetup(props.data.playerSlots.filter(slot => slot !== null).length));
+        const saved = draft ? draft.setup
+            : CitadelsSetup.getDefaultSetup(props.data.playerSlots.filter(slot => slot !== null).length);
         this.state = {
-            backgroundId: !props.galleryMode && props.data.phase === 0 && props.data.userId === props.data.hostId
+            backgroundId: props.data.phase === 0 && props.data.userId === props.data.hostId
                 ? this.backgroundStore.read(props.game && props.game.roomId) : "standard",
-            basicCounts: CitadelsSetup.normalizeBasicCounts(saved ? saved.districts.basic : undefined),
-            starting: CitadelsSetup.normalizeStarting(saved ? saved.starting : undefined),
-            rules: CitadelsSetup.normalizeRules(saved ? saved.rules : undefined),
+            basicCounts: CitadelsSetup.normalizeBasicCounts(saved.districts.basic),
+            starting: CitadelsSetup.normalizeStarting(saved.starting),
+            rules: CitadelsSetup.normalizeRules(saved.rules),
             preserveCharacters: !!draft && draft.preserveCharacters,
             creatorMode: !!(draft && draft.creatorMode),
             advancedOpen: false,
             basicGroup: 4
         };
-        if (saved) {
-            this.state.charactersSelected = new Set(saved.characters);
-            this.state.districtsSelected = new Set(saved.districts.unique);
-            this.state.timerSettings = CitadelsSetup.normalizeTimerSettings(saved.timer);
-            this.state.presetSelected = saved.metadata && saved.metadata.presetId || null;
-            this.state.setupMetadata = saved.metadata;
-            this.playerCount = props.data.playerSlots.filter(slot => slot !== null).length;
-        }
+        this.state.charactersSelected = new Set(saved.characters);
+        this.state.uniqueCounts = saved.districts.unique;
+        this.state.timerSettings = CitadelsSetup.normalizeTimerSettings(saved.timer);
+        this.state.presetSelected = saved.metadata && saved.metadata.presetId || null;
+        this.state.setupMetadata = saved.metadata;
+        this.playerCount = props.data.playerSlots.filter(slot => slot !== null).length;
         if (draft)
             this.draftFingerprint = JSON.stringify([draft.setup, draft.preserveCharacters, !!draft.creatorMode]);
     }
@@ -544,7 +878,7 @@ class CreateGamePanel extends React.Component {
 
     canEditSetup() {
         const {data} = this.props;
-        return !this.unmounted && !this.props.galleryMode && data.phase === 0 && data.userId === data.hostId;
+        return !this.unmounted && data.phase === 0 && data.userId === data.hostId;
     }
 
     saveSetupDraft() {
@@ -573,7 +907,7 @@ class CreateGamePanel extends React.Component {
             version: CitadelsSetup.VERSION,
             districts: {
                 basic: this.state.basicCounts,
-                unique: [...this.state.districtsSelected]
+                unique: this.state.uniqueCounts
             },
             characters: [...this.state.charactersSelected],
             timer: this.state.timerSettings,
@@ -595,8 +929,12 @@ class CreateGamePanel extends React.Component {
         return sortDistrictIds([...CitadelsSetup.uniqueIds, 'stone_bridge']);
     }
 
+    getDistrictCopies(district) {
+        return district === "stone_bridge" ? this.state.basicCounts.stone_bridge : this.state.uniqueCounts[district] || 0;
+    }
+
     isDistrictSelected(district) {
-        return district === 'stone_bridge' ? this.state.basicCounts.stone_bridge > 0 : this.state.districtsSelected.has(district);
+        return this.getDistrictCopies(district) > 0;
     }
 
     handleClickDistrict(district) {
@@ -608,11 +946,31 @@ class CreateGamePanel extends React.Component {
             return;
         }
         if (!this.state.creatorMode && this.playerCount < 4 && ['theater', 'conspirators_house'].includes(district)
-            && !this.state.districtsSelected.has(district)) return;
-        if (this.state.districtsSelected.has(district)) this.state.districtsSelected.delete(district);
-        else this.state.districtsSelected.add(district);
-        this.state.presetSelected = null;
-        this.setState(this.state);
+            && !this.isDistrictSelected(district)) return;
+        const uniqueCounts = {...this.state.uniqueCounts};
+        if (uniqueCounts[district]) delete uniqueCounts[district];
+        else uniqueCounts[district] = 1;
+        this.setState({uniqueCounts, presetSelected: null});
+    }
+
+    handleAddDistrictCopy(district, event) {
+        event.stopPropagation();
+        if (!this.canEditSetup() || this.props.data.setupPending || this.state.importPending
+            || ['theater', 'conspirators_house'].includes(district))
+            return;
+        this.setState(state => {
+            const field = district === "stone_bridge" ? "basicCounts" : "uniqueCounts";
+            const count = state[field][district] || 0;
+            if (count >= CitadelsSetup.MAX_COPIES) return null;
+            return {
+                [field]: Object.assign({}, state[field], {[district]: count + 1}),
+                presetSelected: null
+            };
+        });
+    }
+
+    handleToggleAdvancedSettings() {
+        this.setState(state => ({advancedOpen: !state.advancedOpen}));
     }
 
     handleBasicCountChange(id, value) {
@@ -671,10 +1029,11 @@ class CreateGamePanel extends React.Component {
                 const preset = Object.prototype.hasOwnProperty.call(this.presets, presetId) ? this.presets[presetId] : null;
                 const matchesPreset = preset
                     && JSON.stringify(preset.characters) === JSON.stringify(setup.characters)
-                    && JSON.stringify(preset.quarters.slice().sort()) === JSON.stringify(setup.districts.unique.slice().sort());
+                    && preset.quarters.length === Object.keys(setup.districts.unique).length
+                    && preset.quarters.every(id => setup.districts.unique[id] === 1);
                 this.setState({
                     basicCounts: setup.districts.basic,
-                    districtsSelected: new Set(setup.districts.unique),
+                    uniqueCounts: setup.districts.unique,
                     charactersSelected: new Set(setup.characters),
                     timerSettings: setup.timer,
                     starting: setup.starting,
@@ -708,8 +1067,7 @@ class CreateGamePanel extends React.Component {
         const defaults = CitadelsSetup.normalizeRules();
         this.setState({
             starting: CitadelsSetup.normalizeStarting(),
-            rules: Object.assign({}, this.state.rules, {citySize: defaults.citySize, bonuses: defaults.bonuses,
-                duplicateLimit: defaults.duplicateLimit, diplomatCompleteCity: defaults.diplomatCompleteCity, magistrateOverLimit: defaults.magistrateOverLimit})
+            rules: {...defaults, preventRepeatedRandomDiscard: this.state.rules.preventRepeatedRandomDiscard}
         });
     }
 
@@ -753,6 +1111,11 @@ class CreateGamePanel extends React.Component {
                         <p className="setup-hint">{exactUnique
                             ? "Указанное число особых кварталов. Остальные карты руки — базовые."
                             : "Особых кварталов может выпасть больше указанного минимума."}</p>
+                        <label className="starting-balanced-option">
+                            <input type="checkbox" checked={this.state.starting.balanced} disabled={busy}
+                                onChange={event => this.setState({starting: {...this.state.starting, balanced: event.target.checked}})}/>
+                            Равномерное распределение стартовых кварталов
+                        </label>
                     </div>
                     <div className="setup-settings-column">
                         <div className="setup-settings-column-title">Первому владельцу короны уменьшить</div>
@@ -803,7 +1166,7 @@ class CreateGamePanel extends React.Component {
                 </div>
             </section>
             <button type="button" className="starting-settings-reset" disabled={busy}
-                    title="Сбросить стартовые ресурсы, уменьшения для первой короны, размер города, бонусы, лимит повторяющихся карт и настройки Дипломата и Магистрата"
+                    title="Сбросить стартовые ресурсы, уменьшения для первой короны, размер города, бонусы, лимит повторяющихся карт и настройки способностей"
                     onClick={() => this.handleResetStartingSettings()}>По умолчанию</button>
         </div>;
     }
@@ -815,7 +1178,7 @@ class CreateGamePanel extends React.Component {
                 <span className="advanced-settings-anchor">
                     <button type="button" className="advanced-settings-toggle" aria-expanded={this.state.advancedOpen}
                             aria-controls="advanced-settings-content"
-                            onClick={() => this.setState({advancedOpen: !this.state.advancedOpen})}>
+                            onClick={() => this.handleToggleAdvancedSettings()}>
                         <span className="advanced-settings-chevron" aria-hidden="true">{this.state.advancedOpen ? "▾" : "▸"}</span>
                         <span id="advanced-settings-title">Расширенные настройки</span>
                     </button>
@@ -846,6 +1209,9 @@ class CreateGamePanel extends React.Component {
                     <label><input type="checkbox" checked={this.state.rules.magistrateOverLimit} disabled={busy}
                         onChange={event => this.setState({rules: Object.assign({}, this.state.rules, {magistrateOverLimit: event.target.checked})})}/>
                         Магистрат может конфисковывать сверх лимита повторяющихся карт</label>
+                    <label><input type="checkbox" checked={this.state.rules.banditShareOnMagicianExchange} disabled={busy}
+                        onChange={event => this.setState({rules: {...this.state.rules, banditShareOnMagicianExchange: event.target.checked}})}/>
+                        Второй жетон Разбойницы применяется при обмене карт Магом</label>
                 </div>
                 {this.renderStartingSettings()}
             </div>
@@ -870,33 +1236,12 @@ class CreateGamePanel extends React.Component {
 
     renderBasicDeck(summary) {
         const group = this.state.basicGroup;
-        const groups = CitadelsSetup.groups.filter(item => item.type !== 0);
         const busy = this.state.importPending || this.props.data.setupPending;
         return <div className="deck-settings">
             <div className="create-game-subtitle">Базовая колода</div>
             <div id="basic-deck-builder">
-                <div className="basic-deck-tabs" role="tablist" aria-label="Типы базовых кварталов">
-                    {groups.map((item, index) =>
-                        <button key={item.type} id={"deck-tab-" + item.type} type="button" role="tab"
-                                className={"basic-deck-tab district-kind-" + item.type}
-                                aria-selected={group === item.type} aria-controls="basic-deck-cards"
-                                tabIndex={group === item.type ? 0 : -1}
-                                onClick={() => this.setState({basicGroup: item.type})}
-                                onKeyDown={event => {
-                                    let next;
-                                    if (event.key === "ArrowRight") next = (index + 1) % groups.length;
-                                    if (event.key === "ArrowLeft") next = (index + groups.length - 1) % groups.length;
-                                    if (event.key === "Home") next = 0;
-                                    if (event.key === "End") next = groups.length - 1;
-                                    if (next !== undefined) {
-                                        event.preventDefault();
-                                        const type = groups[next].type;
-                                        this.setState({basicGroup: type}, () => document.getElementById("deck-tab-" + type).focus());
-                                    }
-                                }}>
-                            {item.name} <span>{summary ? summary.byType[item.type] : "—"}</span>
-                        </button>)}
-                </div>
+                <BasicDeckTabs id="deck" panelId="basic-deck-cards" group={group} summary={summary}
+                               onSelect={type => this.setState({basicGroup: type})}/>
                 <div id="basic-deck-cards" className="basic-deck-cards" role="tabpanel"
                      aria-labelledby={"deck-tab-" + group}>
                     {sortDistrictIds(CitadelsSetup.basicIds.filter(id => CitadelsSetup.districts[id].type === group)).map(id => {
@@ -904,10 +1249,10 @@ class CreateGamePanel extends React.Component {
                         const invalid = !Number.isInteger(count) || count < 0 || count > CitadelsSetup.MAX_COPIES;
                         return <div key={id} className={cs("basic-deck-card", {excluded: count === 0})}>
                             <div className="basic-deck-card-image">
-                                <Card card={{type: id}} type="card" game={this.props.game} isGallery={true}/>
+                                <Card card={{type: id}} type="card" game={this.props.game} isSetupPreview={true}/>
                             </div>
                             <label htmlFor={"deck-count-" + id}>{card.name}</label>
-                            <div className="basic-deck-cost">Стоимость: {card.cost}</div>
+                            <div className="basic-deck-cost" aria-label={"Стоимость: " + card.cost}>{card.cost}</div>
                             <div className="basic-deck-counter">
                                 <button type="button" disabled={busy || count <= 0}
                                         aria-label={"Уменьшить количество: " + card.name}
@@ -942,9 +1287,7 @@ class CreateGamePanel extends React.Component {
         if (type === 9 && (this.state.creatorMode || ![3, 8].includes(this.playerCount) || !alreadyHas)) {
             unsetSelectedPreset = true;
             if (!alreadyHas) {
-                currentCharacters.delete("9_1");
-                currentCharacters.delete("9_2");
-                currentCharacters.delete("9_3");
+                CitadelsSetup.characterVariants.forEach(variant => currentCharacters.delete("9_" + variant));
                 currentCharacters.add(card);
             } else {
                 currentCharacters.delete(card);
@@ -1244,8 +1587,8 @@ class CreateGamePanel extends React.Component {
 
     handleClickSelectAllDistricts() {
         this.state.presetSelected = null;
-        this.state.districtsSelected = new Set(this.game.getUniqueDistricts());
-        this.state.basicCounts = Object.assign({}, this.state.basicCounts, {stone_bridge: 1});
+        this.state.uniqueCounts = {...CitadelsSetup.normalizeUniqueDistricts(this.game.getUniqueDistricts()), ...this.state.uniqueCounts};
+        this.state.basicCounts = Object.assign({}, this.state.basicCounts, {stone_bridge: this.state.basicCounts.stone_bridge || 1});
         this.setState(this.state);
     }
 
@@ -1256,7 +1599,7 @@ class CreateGamePanel extends React.Component {
         else
             this.state.presetSelected = preset;
         this.state.charactersSelected = new Set(this.presets[preset].characters);
-        this.state.districtsSelected = new Set(this.presets[preset].quarters);
+        this.state.uniqueCounts = CitadelsSetup.normalizeUniqueDistricts(this.presets[preset].quarters);
         if (!refresh) this.state.basicCounts = Object.assign({}, this.state.basicCounts, {stone_bridge: 0});
     }
 
@@ -1264,18 +1607,7 @@ class CreateGamePanel extends React.Component {
         const
             data = this.props.data,
             game = this.props.game,
-            galleryMode = this.props.galleryMode,
-            playerCount = data.playerSlots && data.playerSlots.filter((slot) => slot !== null).length,
-            getNineCharacterAvailable = (set) => this.state.creatorMode ? [`9_${set}`] : set !== 2
-                ? (playerCount < 3
-                    ? []
-                    : [`9_${set}`])
-                : (playerCount < 5
-                    ? []
-                    : [`9_2`]),
-            getEmperorAvailable = () => (!this.state.creatorMode && playerCount < 3
-                ? []
-                : [`4_2`]);
+            playerCount = data.playerSlots && data.playerSlots.filter((slot) => slot !== null).length;
 
         this.game = game;
 
@@ -1289,7 +1621,7 @@ class CreateGamePanel extends React.Component {
             if (data.presetSelected)
                 this.state.presetSelected = data.presetSelected;
             else
-                this.state.presetSelected = galleryMode ? null : "basic";
+                this.state.presetSelected = "basic";
         }
         this.wasNotStarted = data.phase === 0;
 
@@ -1301,53 +1633,45 @@ class CreateGamePanel extends React.Component {
 
         this.playerCount = playerCount;
 
-        this.state.charactersAvailable = new Set([
-            "1_1", "2_1", "3_1", "4_1", "5_1", "6_1", "7_1", "8_1", ...getNineCharacterAvailable(1),
-            "1_2", "2_2", "3_2", ...getEmperorAvailable(), "5_2", "6_2", "7_2", "8_2", ...getNineCharacterAvailable(2),
-            "1_3", "2_3", "3_3", "4_3", "5_3", "6_3", "7_3", "8_3", ...getNineCharacterAvailable(3)
-        ]);
+        this.state.charactersAvailable = new Set(CitadelsSetup.characterVariants.flatMap(variant =>
+            Array.from({length: 9}, (_, index) => (index + 1) + "_" + variant)
+        ).filter(id => this.state.creatorMode || playerCount >= (CitadelsSetup.characterRequirements[id]?.players || 0)));
 
         if (!this.state.charactersSelected)
             this.state.charactersSelected = new Set([
                 "1_1", "2_1", "3_1", "4_1", "5_1", "6_1", "7_1", "8_1"
             ]);
         else if (!this.state.preserveCharacters && !this.state.creatorMode)
-            this.state.charactersSelected.forEach((character) => {
+            [...this.state.charactersSelected].forEach((character) => {
                 if (!this.state.charactersAvailable.has(character)) {
-                    if (character === "4_2")
-                        this.replaceCharacter(3, "4_1");
+                    const rank = Number(character.split("_")[0]);
+                    if (rank < 9)
+                        this.replaceCharacter(rank - 1, rank + "_1");
                     else
                         this.state.charactersSelected.delete(character);
                 }
             });
 
-        if (!this.state.preserveCharacters && !this.state.creatorMode && (playerCount === 3 || playerCount === 8) && !(this.state.charactersSelected.has("9_1")
-            || this.state.charactersSelected.has("9_2") || this.state.charactersSelected.has("9_3")))
+        if (!this.state.preserveCharacters && !this.state.creatorMode && [3, 8].includes(playerCount)
+            && !CitadelsSetup.characterVariants.some(variant => this.state.charactersSelected.has("9_" + variant)))
             this.state.charactersSelected.add("9_1");
 
-        if (!this.state.districtsSelected)
-            this.state.districtsSelected = new Set(game.getUniqueDistricts());
-
-
-        const showAllCards = !this.state.presetSelected && galleryMode;
         let setup, summary, setupErrors = [], creatorErrors = [];
-        if (!galleryMode) {
-            try {
-                setup = this.getSetup();
-                summary = CitadelsSetup.getDeckSummary(setup.districts.basic, setup.districts.unique);
-                creatorErrors = CitadelsSetup.getCreatorErrors(setup);
-                setupErrors = this.state.creatorMode ? creatorErrors : CitadelsSetup.getStartErrors(setup, playerCount);
-            } catch (error) {
-                setupErrors = [error.message];
-            }
+        try {
+            setup = this.getSetup();
+            summary = CitadelsSetup.getDeckSummary(setup.districts.basic, setup.districts.unique);
+            creatorErrors = CitadelsSetup.getCreatorErrors(setup);
+            setupErrors = this.state.creatorMode ? creatorErrors : CitadelsSetup.getStartErrors(setup, playerCount);
+        } catch (error) {
+            setupErrors = [error.message];
         }
         const setupBusy = this.state.importPending || data.setupPending;
 
-        return <div className={cs("create-game-panel", {galleryMode, noPresetSelected: !this.state.presetSelected})}>
+        return <div className={cs("create-game-panel", {noPresetSelected: !this.state.presetSelected})}>
             <div className="create-game-panel-modal" role="dialog" aria-modal="true" aria-labelledby="create-game-title">
                 <div className="create-game-header">
-                    <div className="create-game-title" id="create-game-title">{galleryMode ? "Галерея карт" : "Настройки игры"}</div>
-                    {!galleryMode ? <div className="create-game-player-count">Игроков: {playerCount}</div> : null}
+                    <div className="create-game-title" id="create-game-title">Настройки игры</div>
+                    <div className="create-game-player-count">Игроков: {playerCount}</div>
                 </div>
                 <div className="characters-panel">
                     <div className="create-game-subtitle">Комбинации</div>
@@ -1362,24 +1686,24 @@ class CreateGamePanel extends React.Component {
                         {
                             this.state.presetSelected
                                 ? this.presets[this.state.presetSelected].desc
-                                : !galleryMode ? "Ваша собственная комбинация" : "Комбинация не выбрана"
+                                : "Ваша собственная комбинация"
                         }
                     </div>
                     <div className="create-game-subtitle">Персонажи</div>
                     <div className="characters-set">
-                        {Array(3).fill(null).map((_, set) =>
-                            <div className="characters-row">
+                        {CitadelsSetup.characterVariants.map(variant =>
+                            <div className="characters-row" key={variant}>
                                 {Array(9).fill(null).map((_, type) => {
-                                        const card = `${type + 1}_${set + 1}`;
+                                        const card = `${type + 1}_${variant}`;
                                         return <div key={card} data-character={card}
                                             className={cs("character-slot", {
-                                                incompatible: !galleryMode && this.state.charactersSelected.has(card) && !this.state.charactersAvailable.has(card),
-                                                available: showAllCards || this.state.charactersAvailable.has(card),
-                                                selected: showAllCards || this.state.charactersSelected.has(card)
+                                                incompatible: this.state.charactersSelected.has(card) && !this.state.charactersAvailable.has(card),
+                                                available: this.state.charactersAvailable.has(card),
+                                                selected: this.state.charactersSelected.has(card)
                                             })}>
                                             <Card card={card} type="character"
-                                                  game={game} isGallery={true}
-                                                  onClick={() => !galleryMode && this.handleClickCharacter(set + 1, type + 1)}/>
+                                                  game={game} isSetupPreview={true}
+                                                  onClick={() => this.handleClickCharacter(variant, type + 1)}/>
                                         </div>;
                                     }
                                 )}
@@ -1387,25 +1711,31 @@ class CreateGamePanel extends React.Component {
 
                     </div>
                     <div className="create-game-subtitle">Уникальные кварталы
-                        {!galleryMode
-                            ? <span onClick={() => this.handleClickSelectAllDistricts()}
-                                    className="add-all-districts">(Добавить все)</span>
-                            : ""}</div>
+                        <span onClick={() => this.handleClickSelectAllDistricts()}
+                              className="add-all-districts">(Добавить все)</span>
+                    </div>
                     <div className="district-set">
                         {this.getSelectableDistricts().map((district) => (
-                            <div className={cs("district-slot", {
-                                selected: showAllCards || this.isDistrictSelected(district),
-                                incompatible: !galleryMode && !this.state.creatorMode && playerCount < 4 && ["theater", "conspirators_house"].includes(district) && this.state.districtsSelected.has(district)
+                            <div key={district} data-district={district} className={cs("district-slot", {
+                                selected: this.isDistrictSelected(district),
+                                incompatible: !this.state.creatorMode && playerCount < 4 && ["theater", "conspirators_house"].includes(district) && this.isDistrictSelected(district)
                             })}>
-                                <Card card={{type: district}} type="card"
+                                <Card card={{type: district}} type="card" isSetupPreview={true} setupCopies={this.getDistrictCopies(district)}
                                       game={game}
-                                      onClick={() => !galleryMode && this.handleClickDistrict(district)}/>
+                                      onClick={() => this.handleClickDistrict(district)}/>
+                                {this.state.advancedOpen ? <div className="setup-district-copies">
+                                    <span className="setup-district-count">{this.getDistrictCopies(district)}</span>
+                                    {!["theater", "conspirators_house"].includes(district) ? <button type="button" className="setup-district-add"
+                                            aria-label={"Добавить копию: " + CitadelsSetup.districts[district].name}
+                                            disabled={setupBusy || this.getDistrictCopies(district) >= CitadelsSetup.MAX_COPIES}
+                                            onClick={event => this.handleAddDistrictCopy(district, event)}>+</button> : null}
+                                </div> : null}
                             </div>
                         ))}
                     </div>
-                    {!galleryMode ? this.renderAdvancedSettings(summary, !!setup && (!this.state.creatorMode || !creatorErrors.length)) : null}
-                    {!galleryMode ? <div className="timer-settings">
-                        <div className="create-game-subtitle">Настройки времени</div>
+                    {this.renderAdvancedSettings(summary, !!setup && (!this.state.creatorMode || !creatorErrors.length))}
+                    <div className="timer-settings">
+                        <div className="create-game-subtitle">Таймер</div>
                         <label className="timer-enabled">
                             <input type="checkbox"
                                    checked={timerSettings.enabled}
@@ -1449,8 +1779,8 @@ class CreateGamePanel extends React.Component {
                                    value={timerSettings.responseDurationMs}
                                    onChange={(evt) => this.handleTimerDurationChange("responseDurationMs", evt.target.value)}/>
                         </div>
-                    </div> : ""}
-                    {!galleryMode ? <fieldset className="background-settings" disabled={setupBusy}>
+                    </div>
+                    <fieldset className="background-settings" disabled={setupBusy}>
                         <legend className="create-game-subtitle">Фон партии</legend>
                         <div className="background-options">
                             {Object.entries(CitadelsSetup.backgrounds).map(([id, background]) =>
@@ -1463,23 +1793,23 @@ class CreateGamePanel extends React.Component {
                                     </span>
                                 </label>)}
                         </div>
-                    </fieldset> : null}
+                    </fieldset>
                 </div>
                 <div className="setup-footer">
-                {!galleryMode && setupErrors.length ? <div className="setup-error" role="alert">
+                {setupErrors.length ? <div className="setup-error" role="alert">
                     {setupErrors.map(error => <div key={error}>{error}</div>)}
                 </div> : null}
-                {!galleryMode && data.setupError ? <div className="setup-error" role="alert">{data.setupError}</div> : null}
+                {data.setupError ? <div className="setup-error" role="alert">{data.setupError}</div> : null}
                 <div className="create-game-buttons">
                     <button
-                        onClick={() => game.handleClickCloseCreateGame()}>{!galleryMode ? "Отмена" : "Закрыть"}</button>
-                    {!galleryMode ? <button disabled={this.state.creatorMode || !!setupErrors.length || setupBusy}
+                        onClick={() => game.handleClickCloseCreateGame()}>Отмена</button>
+                    <button disabled={this.state.creatorMode || !!setupErrors.length || setupBusy}
                         className={cs({inactive: this.state.creatorMode || !!setupErrors.length || setupBusy})}
                         onClick={() => !this.state.creatorMode && !setupErrors.length && !setupBusy && game.handleClickCreateGame(
                             setup.characters, setup.districts.unique, this.state.presetSelected, setup.timer, setup.districts.basic,
                             {starting: setup.starting, rules: setup.rules, backgroundId: this.state.backgroundId})}>
                         {data.setupPending ? "Создание…" : "Создать"}
-                    </button> : ""}
+                    </button>
                 </div>
                 </div>
             </div>
@@ -1487,10 +1817,30 @@ class CreateGamePanel extends React.Component {
     }
 }
 
+function SetupDistrictStack({id, count, game}) {
+    const card = CitadelsSetup.districts[id];
+    const visible = Math.min(count, 10);
+    const art = card.image || "/citadels/cards/" + id + ".jpg";
+    return <div className="setup-district-stack" role="group" aria-label={card.name + ", количество: " + count}>
+        {Array.from({length: visible - 1}, (_, i) =>
+            <span key={i} aria-hidden="true" className="setup-stack-copy" style={{backgroundImage: "url(" + art + ")"}}/>)}
+        <div className="setup-stack-front">
+            <Card card={{type: id}} type="card" game={game} isSetupPreview={true}/>
+            {count > visible ? <span aria-hidden="true" className="setup-stack-count setup-stack-comparison">×<SetupValue value={count} standard={card.quantity || 0}/></span> : null}
+        </div>
+    </div>;
+}
+
+function SetupYesNo({value, standard = false}) {
+    return <span className={"setup-yes-no " + setupValueClass(Number(!!value), Number(standard))}>
+        {value ? <span aria-hidden="true">✓ </span> : null}{value ? "Да" : "Нет"}
+    </span>;
+}
+
 class SetupViewer extends React.Component {
     constructor(props) {
         super(props);
-        this.state = {advancedOpen: false};
+        this.state = {advancedOpen: true, basicGroup: 4};
     }
     componentDidMount() {
         this.previousBodyOverflow = document.body.style.overflow;
@@ -1499,29 +1849,40 @@ class SetupViewer extends React.Component {
     componentWillUnmount() {
         document.body.style.overflow = this.previousBodyOverflow;
     }
+    getPlayerCount() {
+        const {data} = this.props;
+        return Object.keys(data.playerCharacter || {}).length || data.playerSlots.filter(user => user !== null).length;
+    }
     render() {
         const {data, game} = this.props;
         const setup = data.gameSetup;
-        const players = data.playerSlots.filter(user => user !== null).length;
+        const players = this.getPlayerCount();
+        const defaults = CitadelsSetup.getDefaultSetup(players);
         const citySize = data.citySize || (setup && CitadelsSetup.getCitySize(players, setup.rules));
         const summary = setup && CitadelsSetup.getDeckSummary(setup.districts.basic, setup.districts.unique);
         const resources = setup && CitadelsSetup.getStartingResources(setup.starting, true);
-        const specialCards = setup ? sortDistrictIds([...setup.districts.unique, ...Array(setup.districts.basic.stone_bridge || 0).fill("stone_bridge")]) : [];
+        const bridgeCount = setup ? setup.districts.basic.stone_bridge : 0;
+        const specialCards = setup ? sortDistrictIds(Object.keys(setup.districts.unique).concat(bridgeCount ? ["stone_bridge"] : [])) : [];
+        const group = this.state.basicGroup;
+        const basicCards = setup ? sortDistrictIds(CitadelsSetup.basicIds.filter(id =>
+            CitadelsSetup.districts[id].type === group && setup.districts.basic[id] > 0)) : [];
         const entry = (label, value) => <div className="setup-view-entry" key={label}><dt>{label}</dt><dd>{value}</dd></div>;
+        const number = (value, standard, children) => <SetupValue value={value} standard={standard}>{children}</SetupValue>;
         return <div className="create-game-panel setup-viewer">
             <div className="create-game-panel-modal" role="dialog" aria-modal="true" aria-labelledby="setup-view-title">
                 <div className="create-game-header">
-                    <div className="create-game-title" id="setup-view-title">Сетап партии</div>
+                    <div className="create-game-title" id="setup-view-title">Настройки партии</div>
                     <div className="create-game-player-count">Игроков: {players} · Только просмотр</div>
                 </div>
                 <div className="characters-panel">
                     {!setup ? <p>{data.phase === 0
                         ? "Настройки будут доступны после начала партии."
-                        : "Сетап этой партии не сохранён в старом формате. Партия продолжает действовать по своим правилам."}</p> : <>
-                        {data.phase === 0 ? <p className="setup-hint">Настройки последней начатой партии.</p> : null}
+                        : "Настройки этой партии не сохранены в старом формате. Партия продолжает действовать по своим правилам."}</p> : <>
                         <div className="create-game-subtitle">Особые кварталы</div>
                         <div className="setup-view-cards">
-                            {specialCards.map((id, index) => <Card key={id + "-" + index} card={{type: id}} type="card" game={game} isGallery={true}/>) }
+                            {specialCards.map(id => <Card key={id} card={{type: id}} type="card" game={game} isSetupPreview={true}
+                                setupCopies={id === "stone_bridge" ? bridgeCount : setup.districts.unique[id]}
+                                setupStandardCopies={defaults.districts.unique[id] || 0}/>)}
                             {!specialCards.length ? <p>Не выбраны</p> : null}
                         </div>
                         <section className="advanced-settings">
@@ -1529,42 +1890,52 @@ class SetupViewer extends React.Component {
                                 <button type="button" className="advanced-settings-toggle"
                                         aria-expanded={this.state.advancedOpen} aria-controls="setup-view-advanced"
                                         onClick={() => this.setState({advancedOpen: !this.state.advancedOpen})}>
-                                    {this.state.advancedOpen ? "▾ " : "▸ "}Расширенные настройки
+                                    <span className="advanced-settings-chevron" aria-hidden="true">{this.state.advancedOpen ? "▾" : "▸"}</span>
+                                    Расширенные настройки
                                 </button>
                             </div>
                             <div id="setup-view-advanced" hidden={!this.state.advancedOpen}>
                                 <div className="create-game-subtitle">Базовая колода</div>
-                                <dl className="setup-view-values">
-                                    {CitadelsSetup.groups.filter(group => group.type !== 0).reduce((ids, group) => ids.concat(sortDistrictIds(CitadelsSetup.basicIds.filter(id => CitadelsSetup.districts[id].type === group.type))), []).map(id => entry(CitadelsSetup.districts[id].name, setup.districts.basic[id]))}
-                                </dl>
+                                <BasicDeckTabs id="setup-view-deck" panelId="setup-view-deck-cards" group={group} summary={summary}
+                                               standard={CitadelsSetup.getDeckSummary(defaults.districts.basic, defaults.districts.unique)}
+                                               onSelect={type => this.setState({basicGroup: type})}/>
+                                <div id="setup-view-deck-cards" className="setup-view-stacks" role="tabpanel"
+                                     aria-labelledby={"setup-view-deck-tab-" + group}>
+                                    {basicCards.map(id => <SetupDistrictStack key={id} id={id} count={setup.districts.basic[id]} game={game}/>)}
+                                    {!basicCards.length ? <p>В колоде нет кварталов этого типа.</p> : null}
+                                </div>
                                 <div className="create-game-subtitle">Стартовые ресурсы</div>
                                 <dl className="setup-view-values">
-                                    {entry("Карт каждому", setup.starting.handSize)}
-                                    {entry(setup.starting.exactUnique ? "Особых — фиксированное число" : "Минимум особых", setup.starting.minUnique)}
-                                    {entry("Золота каждому", setup.starting.gold)}
-                                    {entry("Первая корона: карты / золото", resources.handSize + " / " + resources.gold)}
+                                    {entry("Карт каждому", number(setup.starting.handSize, defaults.starting.handSize))}
+                                    {entry(setup.starting.exactUnique ? "Особых в стартовой руке" : "Минимум особых", number(setup.starting.minUnique, defaults.starting.minUnique))}
+                                    {entry("Фиксированное число особых", <SetupYesNo value={setup.starting.exactUnique}/>)}
+                                    {entry("Равномерное распределение стартовых кварталов", <SetupYesNo value={setup.starting.balanced}/>)}
+                                    {entry("Золота каждому", number(setup.starting.gold, defaults.starting.gold))}
+                                    {entry("Уменьшение ресурсов первой короны (карты / золото)",
+                                        <>{number(setup.starting.firstCrownReduction.cards, 0)} / {number(setup.starting.firstCrownReduction.gold, 0)}</>)}
+                                    {entry("Первая корона: карты / золото", <>{number(resources.handSize, defaults.starting.handSize)} / {number(resources.gold, defaults.starting.gold)}</>)}
                                 </dl>
                                 <div className="create-game-subtitle">Правила и бонусы</div>
                                 <dl className="setup-view-values">
-                                    {entry("Размер города", citySize + (setup.rules.citySize === null ? " (по числу игроков)" : ""))}
-                                    {entry("Дополнительных копий каждого названия", setup.rules.duplicateLimit || 0)}
-                                    {entry("Дипломат: обмен с завершённым городом", setup.rules.diplomatCompleteCity ? "Разрешён" : "Запрещён")}
-                                    {entry("Магистрат: конфискация сверх лимита", setup.rules.magistrateOverLimit ? "Разрешена" : "Запрещена")}
-                                    {entry("Первому завершившему", setup.rules.bonuses.firstCity)}
-                                    {entry("Остальным завершившим", setup.rules.bonuses.otherCities)}
-                                    {entry("За все пять цветов", setup.rules.bonuses.allColors)}
-                                    {entry("Запрет повторного случайного сброса", setup.rules.preventRepeatedRandomDiscard ? "Включён" : "Выключен")}
+                                    {entry("Размер города", <>{number(citySize, setup.rules.citySize === null ? citySize : CitadelsSetup.getCitySize(players))}{setup.rules.citySize === null ? " (по числу игроков)" : ""}</>)}
+                                    {entry("Дополнительных копий каждого названия", number(setup.rules.duplicateLimit || 0, 0))}
+                                    {entry("Дипломат может обмениваться с завершённым городом", <SetupYesNo value={setup.rules.diplomatCompleteCity}/>)}
+                                    {entry("Магистрат может конфисковывать сверх лимита повторок", <SetupYesNo value={setup.rules.magistrateOverLimit}/>)}
+                                    {entry("Второй жетон Разбойницы применяется при обмене карт Магом", <SetupYesNo value={setup.rules.banditShareOnMagicianExchange}/>)}
+                                    {entry("Первому завершившему", number(setup.rules.bonuses.firstCity, defaults.rules.bonuses.firstCity))}
+                                    {entry("Остальным завершившим", number(setup.rules.bonuses.otherCities, defaults.rules.bonuses.otherCities))}
+                                    {entry("За все пять цветов", number(setup.rules.bonuses.allColors, defaults.rules.bonuses.allColors))}
+                                    {entry("Запрет повторного случайного сброса", <SetupYesNo value={setup.rules.preventRepeatedRandomDiscard}/>)}
                                 </dl>
                             </div>
-                            <div className="basic-deck-total"><strong>Всего кварталов: {summary.total}</strong>
-                                <div className="basic-deck-breakdown">Базовых: {summary.basic} · Особых: {summary.unique}</div>
-                            </div>
+                            <div className="basic-deck-total"><SetupDeckTotals summary={summary}/></div>
                         </section>
-                        <div className="create-game-subtitle">Настройки времени</div>
+                        <div className="create-game-subtitle">Таймер</div>
                         <dl className="setup-view-values">
-                            {entry("Таймер", setup.timer.enabled ? "Включён" : "Выключен")}
+                            {entry("Таймер включён", <SetupYesNo value={setup.timer.enabled} standard={defaults.timer.enabled}/>)}
+                            {entry("Скорость партии", CitadelsSetup.timerPresets[setup.timer.preset]?.name || "Своя")}
                             {[["characterDurationMs", "Выбор персонажа"], ["mainDurationMs", "Основной ход"], ["responseDurationMs", "Ответное действие"]]
-                                .map(([key, label]) => entry(label, setup.timer[key] ? setup.timer[key] / 1000 + " сек." : "Выключен"))}
+                                .map(([key, label]) => entry(label, number(setup.timer[key], defaults.timer[key], setup.timer[key] ? setup.timer[key] / 1000 + " сек." : "Выключен")))}
                         </dl>
                     </>}
                 </div>
@@ -1577,8 +1948,8 @@ class SetupViewer extends React.Component {
 }
 
 function ShortRules() {
-    return <div className="short-rules panel" tabIndex="0" aria-label="Памятка партии">
-        <i className="material-icons">list_alt</i><div className="short-rules-title">Памятка</div>
+    return <div className="short-rules panel" role="group" tabIndex="0" aria-label="Памятка партии">
+        <i className="material-icons" aria-hidden="true">list_alt</i>
         <img src="/citadels/short-rules-expanded.png" alt="Памятка: ход, типы кварталов, подсчёт очков и настройки партии"/>
     </div>;
 }
@@ -1618,6 +1989,16 @@ class DistrictPileCounters extends SetupHelp {
     }
 }
 
+function CharacterChoice({game, prompt, roles, onChoose, selected}) {
+    return <div className="choose-character">
+        <p className="status-text">{prompt}</p>
+        <div className="cards-list">
+            {roles.map(role => <Card key={role} card={role} type="character" game={game} selected={role === selected}
+                onClick={() => onChoose(role)}/>)}
+        </div>
+    </div>;
+}
+
 function DistrictActions({game, data}) {
     if (!game.canUseDistrictActions()) return null;
     const city = data.playerDistricts[data.userSlot] || [];
@@ -1633,7 +2014,7 @@ function DistrictActions({game, data}) {
         if (card.type === "forgery" && gold < 2) unavailable = true;
         if (card.type === "architects_workshop" && gold < 3) unavailable = true;
         if (card.type === "divination_tower" && !data.districtDeckCount) unavailable = true;
-        if (card.type === "conspirators_house" && data.playerSlots.filter(slot => slot !== null).length < 4) unavailable = true;
+        if (card.type === "conspirators_house" && Object.keys(data.playerCharacter).length < 4) unavailable = true;
         if (unavailable) return null;
         const emptyFleaMarket = card.type === "flea_market" && !hand.length;
         const price = card.type === "forgery" ? " · 2 золота" : card.type === "architects_workshop" ? " · 3 золота" : "";
@@ -1657,28 +2038,90 @@ class Game extends React.Component {
             this.mirrorArt.src = "/citadels/cards/mirror_hall.jpg";
         }
         this.socket.on("game-setup", (gameSetup) => {
+            this.cityAnimations?.clear();
+            this.lastCityRevision = null;
             this.clearMirrorAnimations();
             this.seenMirrorBuilds.clear();
-            this.setState({gameSetup, mirrorAnimations: {}});
+            this.clearPayouts();
+            this.setState({gameSetup, finishingRound: null, mirrorAnimations: {}, incomeEffect: null, resourceEffect: null, abilityEffect: null, receiptEffects: [], emperorPayment: null});
         });
         this.socket.on("state", (state) => {
+            // Clicks from the previous render must already see any city removed by this update.
+            this.latestPlayerDistricts = state.playerDistricts;
             CommonRoom.processCommonRoom(state, this.state, {
                 maxPlayers: 8,
                 largeImageKey: "citadels",
                 details: "Citadels"
             }, this);
-            if (this.state && this.state.currentPlayer !== this.state.userSlot && state.currentPlayer === this.state.userSlot)
+            const freshEffects = state.stateRevision > (this.lastCityRevision ?? -1);
+            const newCityAction = freshEffects && state.cityAction;
+            const roleEffects = freshEffects ? state.roleEffects || [] : [];
+            const resumingAfterReveal = state.turnId === this.state.turnId && roleEffects.some(effect => effect.type === "roses");
+            if (this.state.currentPlayer !== this.state.userSlot && state.currentPlayer === this.state.userSlot && !resumingAfterReveal)
                 this.playSound("chime");
-            if (state.sound)
-                this.playSound(state.sound);
+            const roundEnded = this.state.inited && this.state.phase >= 2 &&
+                ((state.phase === 1 && state.roundNumber > this.state.roundNumber) ||
+                 (state.phase === 0 && state.gameEndReason === "completed"));
+            const finishEffects = roundEnded || !!this.state.finishingRound;
+            const canAnimate = window.CitadelsCityAnimations && window.Element?.prototype.animate;
+            const emperorPayment = canAnimate && roleEffects.find(e => e.type === "emperor-crown" && e.payment);
             const nextState = Object.assign({}, this.state, {
                 userId: this.userId,
                 userSlot: state.playerSlots.indexOf(this.userId),
                 serverReceivedAt: Date.now(),
                 sound: null
             }, state);
+            if (nextState.userSlot !== this.state.userSlot || nextState.userSlot < 0)
+                nextState.player = null;
+            delete nextState.districtIncome;
+            delete nextState.resourceGain;
+            delete nextState.abilityGain;
+            nextState.incomeEffect = this.receivePayout(state, state.districtIncome, "incomeEffect", finishEffects);
+            nextState.resourceEffect = this.receivePayout(state, state.resourceGain, "resourceEffect", finishEffects);
+            nextState.abilityEffect = this.receivePayout(state, state.abilityGain, "abilityEffect", finishEffects);
+            delete nextState.payoutReceipts;
+            const newReceipts = state.stateRevision > this.lastReceiptRevision ? state.payoutReceipts || [] : [];
+            let releasePayment;
+            if (emperorPayment) nextState.emperorPayment = emperorPayment;
+            if (newReceipts.length) {
+                this.lastReceiptRevision = state.stateRevision;
+                newReceipts.forEach((receipt, index) => {
+                    const held = emperorPayment && receipt.role === "4_2" && receipt.slot === emperorPayment.slot;
+                    const release = this.queueReceipt({...receipt, id: `receipt-${state.stateRevision}-${index}`}, state.stateRevision, held);
+                    if (held) releasePayment = release;
+                });
+                nextState.receiptEffects = this.visibleReceipts();
+            }
             delete nextState.mirrorBuild;
-            nextState.mirrorAnimations = this.receiveMirrorBuild(state);
+            nextState.mirrorAnimations = this.receiveMirrorBuild(state, finishEffects);
+            delete nextState.cityAction;
+            delete nextState.roleEffects;
+            let playCityAction;
+            const cityCue = newCityAction && {destroy: "warlord-destroy", arsenal: "arsenal", confiscate: "confiscate",
+                restore: "restorer-exchange", exchange: "diplomat-exchange", seize: "marshal-seize"}[newCityAction.type];
+            const soundAtImpact = cityCue === "arsenal" || cityCue === "warlord-destroy";
+            const roleCues = roleEffects.map(({type}) => type === "roses" ? "blackmail-reveal" :
+                ["bandit-place", "puppeteer-swap", "shaman-look"].includes(type) ? type : null).filter(Boolean);
+            const removedChests = newReceipts.filter(receipt => receipt.district === "old_chest");
+            const transfers = newReceipts.filter(receipt => Number.isInteger(receipt.fromSlot));
+            if (newCityAction || roleEffects.length) this.lastCityRevision = state.stateRevision;
+            if ((newCityAction || roleEffects.length || removedChests.length || transfers.length) && canAnimate) {
+                this.cityAnimations = this.cityAnimations || new window.CitadelsCityAnimations(this.releaseFinishedRound);
+                const playRoles = roleEffects.length ? window.prepareCitadelsRoleEffects(this.cityAnimations, roleEffects, nextState.userSlot,
+                    () => { if (state.sound) this.playSound(state.sound); },
+                    () => {
+                        releasePayment?.();
+                        this.setState(previous => ({receiptEffects: this.visibleReceipts(),
+                            emperorPayment: previous.emperorPayment === emperorPayment ? null : previous.emperorPayment}));
+                    }) : null;
+                const playMoves = this.cityAnimations.prepare(newCityAction || null, nextState.userSlot, this.sounds[cityCue || "all8"]?.duration,
+                    soundAtImpact ? () => this.playSound(cityCue) : undefined, removedChests);
+                playCityAction = revealPlayback => {
+                    playMoves();
+                    transfers.forEach(receipt => this.cityAnimations.transfer(receipt));
+                    playRoles?.(revealPlayback);
+                };
+            }
             if (state.phase !== 0 || nextState.userId !== nextState.hostId) {
                 nextState.showCreateGamePanel = false;
                 nextState.setupPending = false;
@@ -1690,14 +2133,33 @@ class Game extends React.Component {
                 document.body.style.backgroundImage = 'url("' + CitadelsSetup.backgrounds[backgroundId].image + '")';
                 this.backgroundId = backgroundId;
             }
-            this.setState(nextState);
+            if (roundEnded) this.finishPredictionFlips();
+            if (roundEnded && (this.hasTableAnimations() || playCityAction)) {
+                nextState.finishingRound = {
+                    playerCharacter: this.state.playerCharacter, viewerSlot: this.state.userSlot,
+                    ownRoles: this.state.player?.character?.length ? this.state.player.character : null,
+                    witched: this.state.witched, witchedstate: this.state.witchedstate, puppeteerMarks: this.state.puppeteerMarks
+                };
+            }
+            this.setState(nextState, () => {
+                if (cityCue && !(soundAtImpact && playCityAction)) this.playSound(cityCue);
+                let revealPlayback;
+                for (const cue of roleCues) {
+                    const playback = this.playSound(cue);
+                    if (cue === "blackmail-reveal") revealPlayback = playback;
+                }
+                if (state.sound && state.sound !== cityCue && !(cityCue && state.sound === "all8") && !roleCues.includes(state.sound) && !emperorPayment
+                    && (!(state.cityAction || state.roleEffects?.length) || freshEffects)) this.playSound(state.sound);
+                playCityAction?.(revealPlayback);
+                this.releaseFinishedRound();
+            });
         });
         this.socket.on("setup-error", (message) => {
             this.setState({setupPending: false, setupError: message});
         });
         this.socket.on("player-state", (player) => {
             const nextState = Object.assign({}, this.state, {
-                player: player
+                player: this.state.userSlot >= 0 && Array.isArray(player.hand) ? player : null
             });
             this.resetLocalActionIfStale(nextState);
             this.setState(nextState);
@@ -1714,10 +2176,18 @@ class Game extends React.Component {
             popup.alert({content: text});
         })
         window.socket.on("disconnect", (event) => {
+            this.cityAnimations?.clear();
+            this.clearPayouts();
             this.clearMirrorAnimations();
             this.setState({
                 mirrorAnimations: {},
                 inited: false,
+                finishingRound: null,
+                emperorPayment: null,
+                incomeEffect: null,
+                resourceEffect: null,
+                abilityEffect: null,
+                receiptEffects: [],
                 disconnected: true,
                 disconnectReason: event.reason
             });
@@ -1726,10 +2196,32 @@ class Game extends React.Component {
         this.socket.emit("init", initArgs);
     }
 
-    receiveMirrorBuild(state) {
+    hasTableAnimations() {
+        return !!this.pendingPredictionFlips || this.cityAnimations?.active.size > 0 || this.receiptQueues.size > 0 || this.mirrorAnimationTimers.size > 0
+            || Array.from(this.payouts.values()).some(payout => payout.timer != null);
+    }
+
+    finishPredictionFlips() {
+        const tokens = document.querySelectorAll?.(".puppeteer-prediction.revealed") || [];
+        const flips = Array.from(tokens).flatMap(token => token.getAnimations?.() || []);
+        if (!flips.length) return;
+        const pending = Promise.allSettled(flips.map(flip => flip.finished));
+        this.pendingPredictionFlips = pending;
+        pending.then(() => {
+            if (this.pendingPredictionFlips !== pending) return;
+            this.pendingPredictionFlips = null;
+            this.releaseFinishedRound();
+        });
+    }
+
+    releaseFinishedRound() {
+        if (this.state.finishingRound && !this.hasTableAnimations()) this.setState({finishingRound: null});
+    }
+
+    receiveMirrorBuild(state, finishEffects) {
         const active = Object.assign({}, this.state.mirrorAnimations);
         for (const [id, animation] of Object.entries(active)) {
-            if (state.phase === 0 || state.winnerPlayer != null
+            if ((!finishEffects && (state.phase === 0 || state.winnerPlayer != null))
                 || !(state.playerDistricts && state.playerDistricts[animation.slot] || []).some(card => card.instanceId === id)) {
                 clearTimeout(this.mirrorAnimationTimers.get(id));
                 this.mirrorAnimationTimers.delete(id);
@@ -1755,7 +2247,7 @@ class Game extends React.Component {
             const mirrorAnimations = Object.assign({}, previous.mirrorAnimations);
             delete mirrorAnimations[instanceId];
             return {mirrorAnimations};
-        });
+        }, this.releaseFinishedRound);
     }
 
     clearMirrorAnimations() {
@@ -1763,33 +2255,126 @@ class Game extends React.Component {
         this.mirrorAnimationTimers.clear();
     }
 
+    receivePayout(state, event, field, finishEffects) {
+        const previous = this.payouts.get(field);
+        if (previous) {
+            if (((state.phase >= 2 || finishEffects) && previous.turnId === state.turnId) || (finishEffects && !event && previous.timer != null))
+                return this.state[field];
+            clearTimeout(previous.timer);
+            this.payouts.delete(field);
+        }
+        if ((!finishEffects && state.phase < 2) || !event || event.turnId !== state.turnId) return null;
+        const payout = {turnId: state.turnId, order: ++this.payoutSequence};
+        payout.timer = setTimeout(() => {
+            payout.timer = null;
+            this.setState({[field]: null}, this.releaseFinishedRound);
+        }, this.payoutLifetime);
+        this.payouts.set(field, payout);
+        return event;
+    }
+
+    visibleReceipts() {
+        return Array.from(this.receiptQueues.values(), queue => queue.items[0]).filter(receipt => !receipt.held);
+    }
+
+    queueReceipt(receipt, revision, held = false) {
+        // All end-of-turn sources of the same resource light up with one total on the portrait.
+        const endBonus = ["poor_house", "artisans_court", "park"].includes(receipt.district);
+        let key = receipt.district || ["2_3", "2_4"].includes(receipt.role) || Number.isInteger(receipt.fromSlot) ? receipt.id : receipt.slot + "/" + receipt.character;
+        if (endBonus) key = [revision, receipt.slot, receipt.gold ? "gold" : "cards"].join("/");
+        const existing = this.receiptQueues.get(key);
+        if (existing && endBonus) {
+            const total = existing.items[0];
+            total.sources.push(receipt.sourceId);
+            total.gold += receipt.gold;
+            total.cards += receipt.cards;
+            return;
+        }
+        if (held) receipt.held = true;
+        if (endBonus) receipt.sources = [receipt.sourceId];
+        const queue = existing || {items: []};
+        queue.items.push(receipt);
+        this.receiptQueues.set(key, queue);
+        const start = () => {
+            if (queue.items[0].held) return;
+            queue.items[0].order = ++this.payoutSequence;
+            queue.timer = setTimeout(() => {
+                queue.items.shift();
+                if (queue.items.length) start();
+                else this.receiptQueues.delete(key);
+                this.setState({receiptEffects: this.visibleReceipts()}, this.releaseFinishedRound);
+            }, this.payoutLifetime);
+        };
+        if (!existing) start();
+        if (held) return () => {
+            if (!receipt.held || this.receiptQueues.get(key) !== queue) return;
+            delete receipt.held;
+            if (queue.items[0] === receipt) start();
+        };
+    }
+
+    clearPayouts() {
+        this.pendingPredictionFlips = null;
+        for (const {timer} of this.payouts.values()) clearTimeout(timer);
+        this.payouts.clear();
+        for (const queue of this.receiptQueues.values()) clearTimeout(queue.timer);
+        this.receiptQueues.clear();
+        this.payoutSequence = 0;
+        this.lastReceiptRevision = -1;
+    }
+
     componentWillUnmount() {
+        this.cityAnimations?.clear();
+        this.clearPayouts();
         this.clearMirrorAnimations();
         this.handleBodyRelease();
     }
 
     resetLocalActionIfStale(state) {
         const
-            hasLocalSelection = state.userAction || state.cardChosen.length || state.playerChosen !== null || state.buildTarget !== null,
+            hasLocalSelection = state.userAction || state.cardChosen.length || state.puppeteerTarget || state.playerChosen != null || state.buildTarget != null,
             player = state.player || {},
             isCurrentPlayer = state.currentPlayer === state.userSlot,
             resetLocalSelection = () => {
+                state.puppeteerTarget = null;
                 state.userAction = null;
                 state.cardChosen = [];
                 state.playerChosen = null;
                 state.buildTarget = null;
                 state.districtSource = null;
                 state.mirrorTarget = null;
+                state.mirrorReplacement = null;
                 state.fleaMarketContext = null;
             };
         if (!hasLocalSelection)
             return;
+        const chosenSlots = [state.playerChosen, state.mirrorTarget?.[0]];
+        if (player.action === "diplomat-action" && state.cardChosen.length === 2
+            && !this.hasDiplomatDistrict(state.cardChosen[0], state.cardChosen[1], state.playerDistricts))
+            return resetLocalSelection();
+        if (state.playerCharacter && chosenSlots.some(slot => Number.isInteger(slot) && !state.playerCharacter[slot]))
+            return resetLocalSelection();
+        if (state.puppeteerTarget) {
+            const {slot, user} = state.puppeteerTarget;
+            const allowed = state.userAction === "puppeteer-guess" ? this.canPredictPuppeteerRole(slot, state) : this.isPuppeteerTarget(slot, state);
+            if (!allowed || state.turnId !== this.state.turnId || state.playerSlots[slot] !== user) return resetLocalSelection();
+        }
+        if (state.userAction === "mixed-income" && (state.turnId !== state.mixedIncomeTurn || !state.incomeAction))
+            return resetLocalSelection();
+        if (state.userAction === "restore" && (state.restoreRevision !== state.stateRevision
+            || player.action !== "restorer-action" || !this.canUseDistrictActions(state)))
+            return resetLocalSelection();
+        if (state.mirrorReplacement && (state.mirrorReplacement.revision !== state.stateRevision
+            || !this.canUseDistrictActions(state) || state.turnId !== this.state.turnId
+            || (state.mirrorReplacement.action === "restore" && player.action !== "restorer-action")
+            || JSON.stringify(player.hand) !== JSON.stringify(this.state.player?.hand)))
+            return resetLocalSelection();
         if (state.userAction === "flea_market" && !this.isFleaMarketContextCurrent(state))
             return resetLocalSelection();
         if (state.mirrorTarget && this.state.player && state.player
             && JSON.stringify(this.state.player.hand) !== JSON.stringify(state.player.hand))
             return resetLocalSelection();
-        if (!isCurrentPlayer || state.phase === 0 || state.winnerPlayer != null)
+        if (!state.player || !isCurrentPlayer || state.phase === 0 || state.winnerPlayer != null)
             return resetLocalSelection();
         if (state.userAction) {
             const actionByUserAction = {
@@ -1811,12 +2396,20 @@ class Game extends React.Component {
     constructor() {
         super();
         this.seenMirrorBuilds = new Set();
+        this.onShowEmote = () => this.playSound("emote");
+        this.releaseFinishedRound = this.releaseFinishedRound.bind(this);
+        this.payouts = new Map();
+        this.receiptQueues = new Map();
+        this.payoutSequence = 0;
+        this.payoutLifetime = 1920; // Allow the 1872 ms CSS animation its last paint before unmounting.
+        this.lastReceiptRevision = -1;
         this.mirrorAnimationTimers = new Map();
         this.state = {
             mirrorAnimations: {},
             inited: false,
             userAction: null,
             cardChosen: [],
+            puppeteerTarget: null,
             playerChosen: null,
             soundsMuted: localStorage.citadelsSoundsMuted === "true"
         };
@@ -1824,12 +2417,18 @@ class Game extends React.Component {
 
     initSounds() {
         this.sounds = {};
+        if (typeof Audio !== "undefined") {
+            for (const cue of ["all8", "arsenal", "confiscate", "restorer-exchange", "diplomat-exchange", "marshal-seize",
+                "warlord-destroy", "bandit-place", "blackmail-reveal", "puppeteer-swap", "shaman-look", "emote"]) this.getSound(cue);
+        }
     }
 
     getSound(name) {
         if (!this.sounds[name]) {
             this.sounds[name] = new Audio(`/citadels/sounds/${name}.mp3`);
-            this.sounds[name].volume = 0.8;
+            // The reveal recording is 15.5 dB louder (RMS) than threat.mp3 before applying the requested 20%.
+            const revealVolume = 0.8 * 0.2 * 10 ** (-15.5 / 20);
+            this.sounds[name].volume = ({confiscate: 0.56, emote: 0.2, "blackmail-reveal": revealVolume})[name] ?? 0.8;
         }
         return this.sounds[name];
     }
@@ -1839,9 +2438,7 @@ class Game extends React.Component {
             return;
         const sound = this.getSound(name);
         sound.currentTime = 0;
-        const playPromise = sound.play();
-        if (playPromise && playPromise.catch)
-            playPromise.catch(() => {});
+        return sound.play()?.then(() => sound, () => null);
     }
 
     handleToggleSounds() {
@@ -1870,26 +2467,39 @@ class Game extends React.Component {
         this.socket.emit('take-resources', res)
     }
 
-    handleTakeCard(card) {
-        if (["district-peek", "spy-cards"].includes(this.state.player.action)) return;
-        this.state.player.action === 'wizard-card-action' ?
-            this.socket.emit("wizard-choose-card", card) :
-            this.state.player.action === 'scholar-response' ?
-                this.socket.emit("scholar-response", card) :
-                this.socket.emit("take-card", card);
+    handleTakeCard(card, player = this.state.player, turnId = this.state.turnId) {
+        const action = player.action;
+        if (["district-peek", "spy-cards"].includes(action)) return;
+        if (["shaman-card", "shaman-return", "shaman-keep"].includes(action))
+            return this.socket.emit(action, card, turnId);
+        const event = {
+            "wizard-card-action": "wizard-choose-card", "scholar-response": "scholar-response"
+        }[action] || "take-card";
+        this.socket.emit(event, card);
+    }
+
+    getCardChoicePrompt(player) {
+        switch (player.action) {
+            case "district-peek": return "Башня прорицателя: верхние карты по порядку (только просмотр)";
+            case "spy-cards": return "Просмотр карт";
+            case "shaman-card": return "Выберите карту из руки соперника";
+            case "shaman-return": return "Выберите карту для соперника";
+            case "shaman-keep": return "Выберите карту для себя";
+            default: return "Выберите карту";
+        }
     }
 
     handleCloseDistrictPeek() {
         this.socket.emit("district-peek-close");
     }
 
-    handleTakeIncome() {
-        if (this.state.currentCharacter !== "5_2") return this.socket.emit('take-income');
-        this.setUserAction("abbat");
+    handleTakeIncome(turnId = this.state.turnId) {
+        if (!["4_4", "5_2"].includes(this.state.currentCharacter)) return this.socket.emit('take-income', turnId);
+        this.setUserAction("mixed-income", {mixedIncomeTurn: turnId});
     }
 
-    handleAbbatIncome(cards) {
-        this.socket.emit('abbat-income', cards);
+    handleMixedIncome(cards) {
+        this.socket.emit('mixed-income', cards, this.state.mixedIncomeTurn);
         this.handleStopUserAction();
     }
 
@@ -1905,6 +2515,15 @@ class Game extends React.Component {
     }
 
     handleClickHandCard(cardInd, forGold) {
+        if (this.state.userAction === "restore") {
+            if (!this.canUseDistrictActions() || this.state.restoreRevision !== this.state.stateRevision)
+                return this.handleStopUserAction();
+            if (this.getRestorationReason(this.state.districtSource, cardInd)) return;
+            if (this.state.player.hand[cardInd]?.type === "mirror_hall") return this.chooseReplacementCopy(cardInd);
+            this.socket.emit("restore-district", this.state.districtSource, cardInd, this.state.stateRevision);
+            this.handleStopUserAction();
+            return;
+        }
         if (this.state.userAction === "flea_market") {
             if (!this.isFleaMarketContextCurrent()) return this.handleStopUserAction();
             if (!Number.isInteger(cardInd) || !this.state.player.hand[cardInd]) return;
@@ -1914,11 +2533,13 @@ class Game extends React.Component {
         }
         if (this.state.userAction === "mirror_hall" && this.state.buildTarget === cardInd)
             return this.handleStopUserAction();
-        if (["cardinal-action-player", "mirror_hall", "conspirators_house"].includes(this.state.userAction))
+        if (["cardinal-action-player", "mirror_hall", "conspirators_house", "mixed-income", "puppeteer-guess"].includes(this.state.userAction))
             return;
         if (this.state.userAction === "magician")
             this.toggleCardChoose(cardInd);
         else if (this.state.userAction === "framework") {
+            if (this.isHandBuildTargetBlocked(cardInd)) return;
+            if (this.state.player.hand[cardInd]?.type === "mirror_hall") return this.chooseReplacementCopy(cardInd);
             this.socket.emit('framework-action', cardInd, this.state.districtSource);
             this.handleStopUserAction();
         } else if (this.state.userAction === "museum") {
@@ -1960,10 +2581,34 @@ class Game extends React.Component {
         });
     }
 
+    chooseReplacementCopy(cardInd) {
+        const {districtSource, userAction, stateRevision} = this.state;
+        this.setUserAction("mirror_hall", {buildTarget: cardInd, districtSource,
+            mirrorReplacement: {action: userAction, revision: stateRevision}});
+    }
+
+    canBuildMirrorItself() {
+        const data = this.state, mirror = data.player.hand[data.buildTarget];
+        if (data.mirrorReplacement?.action === "restore")
+            return !!mirror && !this.getRestorationReason(data.districtSource, data.buildTarget, mirror);
+        if (data.mirrorReplacement?.action === "framework")
+            return !!mirror && !this.getHandBuildStatus(data.buildTarget, {mirrorSelfOnly: true}).reason;
+        return mirror && this.canBuildDistrictType("mirror_hall")
+            && !CitadelsSetup.getCharacterBuildRestriction(data.currentCharacter, mirror, data.player.shamanForbiddenKind);
+    }
+
     isHandBuildTargetBlocked(index) {
         const data = this.state, card = data.player && data.player.hand && data.player.hand[index];
-        return !!card && !data.userAction && data.phase === 2 && data.currentPlayer === data.userSlot
-            && data.player.action !== "seer-return" && !["mirror_hall", "necropolis"].includes(card.type) && !this.canBuildDistrictType(card.type);
+        if (!card || data.phase !== 2 || data.currentPlayer !== data.userSlot || data.player.action === "seer-return") return false;
+        if (data.userAction === "mixed-income") return true;
+        if (data.userAction === "restore") return !!this.getRestorationReason(data.districtSource, index);
+        if (data.userAction && data.userAction !== "framework") return false;
+        if (data.userAction === "framework" && card.type === "mirror_hall") return !!this.getHandBuildStatus(index).reason;
+        if (CitadelsSetup.getCharacterBuildRestriction(data.currentCharacter, card, data.player.shamanForbiddenKind)) {
+            if (card.type !== "mirror_hall") return true;
+            return !!this.getHandBuildStatus(index).reason;
+        }
+        return !data.userAction && !["mirror_hall", "necropolis"].includes(card.type) && !this.canBuildDistrictType(card.type);
     }
 
     canCopyMirrorTarget(slot, index) {
@@ -1977,14 +2622,28 @@ class Game extends React.Component {
         else if (slot === data.userSlot) reason = "Можно копировать только чужой квартал";
         else if (card.type === "theater") reason = "Зеркальный чертог не может копировать Театр";
         if (reason) return {available: false, reason};
+        if (data.mirrorReplacement?.action === "restore") {
+            reason = this.getRestorationReason(data.districtSource, data.buildTarget, card);
+            return {available: !reason, cost: 0, reason};
+        }
         const status = this.getHandBuildStatus(data.buildTarget, {mirrorTarget: [slot, index]});
         return Object.assign({}, status, {available: !status.reason});
     }
 
     handleBuildMirror(targetSlot, targetCardIndex) {
         if (this.state.userAction !== "mirror_hall") return;
-        if (targetSlot === undefined && !this.canBuildDistrictType("mirror_hall")) return;
+        const {mirrorReplacement, districtSource, buildTarget, stateRevision} = this.state;
+        if (mirrorReplacement && (mirrorReplacement.revision !== stateRevision || !this.canUseDistrictActions()))
+            return this.handleStopUserAction();
+        if (targetSlot === undefined && !this.canBuildMirrorItself()) return;
         if (targetSlot !== undefined && !this.canCopyMirrorTarget(targetSlot, targetCardIndex)) return;
+        if (mirrorReplacement) {
+            const target = targetSlot === undefined ? [] : [targetSlot, targetCardIndex];
+            if (mirrorReplacement.action === "restore")
+                this.socket.emit("restore-district", districtSource, buildTarget, stateRevision, ...target);
+            else this.socket.emit("framework-action", buildTarget, districtSource, stateRevision, ...target);
+            return this.handleStopUserAction();
+        }
         if (this.state.currentCharacter === "5_3" && Object.keys(this.state.playerCharacter || {}).some(slot => this.isCardinalActionAvailable(this.state.buildTarget, slot))) {
             this.setUserAction("cardinal-action-player", {buildTarget: this.state.buildTarget,
                 mirrorTarget: targetSlot === undefined ? null : [targetSlot, targetCardIndex]});
@@ -2005,8 +2664,14 @@ class Game extends React.Component {
         return card.cost + (card.decoration === true ? 1 : card.decoration || 0);
     }
 
+    hasDiplomatDistrict(slot, index, cities = this.latestPlayerDistricts || this.state.playerDistricts) {
+        const shown = this.state.playerDistricts?.[slot]?.[index], current = cities?.[slot]?.[index];
+        return !!shown && !!current && shown.type === current.type && shown.instanceId === current.instanceId;
+    }
+
     getDiplomatTarget(slot, index) {
         const data = this.state, rules = this.getGameRules(), ownCity = data.playerDistricts[data.userSlot] || [];
+        if (!this.hasDiplomatDistrict(slot, index)) return {available: false, reason: "Нет постройки"};
         const selected = data.cardChosen;
         const pair = selected.length === 2 && (slot === data.userSlot) !== (selected[0] === data.userSlot);
         const ownIndex = slot === data.userSlot ? index : pair ? selected[1] : null;
@@ -2015,9 +2680,10 @@ class Game extends React.Component {
         const opponentCity = data.playerDistricts[opponent] || [], ownCard = ownCity[ownIndex], opponentCard = opponentCity[opponentIndex];
         const citySize = data.citySize || CitadelsSetup.getCitySize((data.playerSlots || []).filter(player => player !== null).length, rules);
         const cost = pair && ownCard && opponentCard ? Math.max(0, this.getCardValue(opponentCard) + CitadelsSetup.getGreatWallCount(opponentCity) - this.getCardValue(ownCard)) : null;
-        let reason;
-        if ((ownCard && ownCard.type === "keep") || (opponentCard && opponentCard.type === "keep")) reason = "Форт защищён от персонажей ранга 8";
-        else if (opponent !== null && !rules.diplomatCompleteCity && CitadelsSetup.getCityDistrictCount(opponentCity) >= citySize) reason = "Обмен с завершённым городом запрещён настройками";
+        let reason = CitadelsSetup.getRankEightProtection(data, opponent) || CitadelsSetup.getKeepProtection(opponentCity, opponentIndex)
+            || CitadelsSetup.getKeepProtection(ownCity, ownIndex);
+        if (reason) return {cost, available: false, reason};
+        if (opponent !== null && !rules.diplomatCompleteCity && CitadelsSetup.getCityDistrictCount(opponentCity) >= citySize) reason = "Обмен с завершённым городом запрещён настройками";
         else if (pair && ownCard && opponentCard && (!CitadelsSetup.canAddDistrict(ownCity, opponentCard.type, rules, {removeIndex: ownIndex})
             || !CitadelsSetup.canAddDistrict(opponentCity, ownCard.type, rules, {removeIndex: opponentIndex}))) reason = "Обмен превысит лимит повторяющихся карт";
         else if (cost !== null && (data.playerGold && data.playerGold[data.userSlot] || 0) < cost) reason = "Недостаточно золота: нужно " + cost;
@@ -2028,16 +2694,23 @@ class Game extends React.Component {
 
     getRankEightTarget(slot, index) {
         const data = this.state, action = data.player && data.player.action;
-        if (data.userAction || data.phase !== 2 || data.currentPlayer !== data.userSlot
-            || !["warlord-action", "marshal-action", "diplomat-action"].includes(action)) return null;
+        if (data.userAction || data.phase !== 2 || data.currentPlayer !== data.userSlot) return null;
+        const rankEightAction = ["warlord-action", "marshal-action", "diplomat-action", "strategist-action"].includes(action);
+        if (!rankEightAction) return null;
         if (action === "diplomat-action") return this.getDiplomatTarget(slot, index);
         const city = data.playerDistricts[slot] || [], card = city[index];
         if (!card) return {available: false, reason: "Нет постройки"};
+        if (action === "strategist-action") {
+            if (!this.canUseDistrictActions()) return {available: false, reason: "Действия с постройками недоступны"};
+            const target = CitadelsSetup.getStrategistTarget(city, index, data.playerGold[data.userSlot], data.citySize,
+                CitadelsSetup.getRankEightProtection(data, slot));
+            return {...target, available: !target.reason, details: card.buildDiscount > 0 ? "Сохранится скидка Мастерской зодчих " + card.buildDiscount : null};
+        }
         const cost = this.getCardValue(card) + CitadelsSetup.getGreatWallCount(city) - (action === "warlord-action" ? 1 : 0);
         const citySize = data.citySize || CitadelsSetup.getCitySize((data.playerSlots || []).filter(player => player !== null).length, this.getGameRules());
-        let reason;
-        if (card.type === "keep") reason = "Форт защищён от персонажей ранга 8";
-        else if (CitadelsSetup.getCityDistrictCount(city) >= citySize) reason = "Город завершён";
+        let reason = CitadelsSetup.getRankEightProtection(data, slot) || CitadelsSetup.getKeepProtection(city, index);
+        if (reason) return {cost, available: false, reason};
+        if (CitadelsSetup.getCityDistrictCount(city) >= citySize) reason = "Город завершён";
         else if (action === "marshal-action" && slot === data.userSlot) reason = "Выберите чужую постройку";
         else if (action === "marshal-action" && this.getCardValue(card) > 3) reason = "Стоимость захватываемой постройки больше 3";
         else if (action === "marshal-action" && !CitadelsSetup.canAddDistrict(data.playerDistricts[data.userSlot] || [], card.type, this.getGameRules())) reason = "Превышен лимит повторяющихся карт";
@@ -2045,12 +2718,41 @@ class Game extends React.Component {
         return {cost, available: !reason, reason};
     }
 
+    getForeignMirrorDistricts() {
+        return Object.entries(this.state.playerDistricts)
+            .filter(([slot]) => Number(slot) !== this.state.userSlot)
+            .flatMap(([, city]) => city.filter(card => card.type !== "theater"));
+    }
+
+    getRestorationReason(index, handIndex, selectedBuilding) {
+        const data = this.state;
+        const incoming = data.player.hand[handIndex], rules = this.getGameRules();
+        const reasonFor = building => CitadelsSetup.getRestorationReason(data.playerDistricts[data.userSlot], index, incoming,
+            rules, data.buildingBan, data.player.shamanForbiddenKind, building);
+        const reason = reasonFor(selectedBuilding || incoming);
+        if (reason && !selectedBuilding && incoming?.type === "mirror_hall"
+            && this.getForeignMirrorDistricts().some(building => !reasonFor(building))) return null;
+        return reason;
+    }
+
+    getRestorerTarget(slot, index) {
+        const data = this.state;
+        if (data.userAction || data.phase !== 2 || data.currentPlayer !== data.userSlot || (!data.player || data.player.action !== "restorer-action")) return null;
+        let reason;
+        if (slot !== data.userSlot) reason = "Выберите постройку в своём городе";
+        else if (!this.canUseDistrictActions()) reason = "Действия с постройками недоступны";
+        else if (data.buildingBan) reason = "Строительство запрещено Судейской палатой";
+        else if (!data.player.hand.some((_, handIndex) => !this.getRestorationReason(index, handIndex)))
+            reason = "В руке нет подходящей замены";
+        return {available: !reason, reason, details: reason ? null : "Нажмите, чтобы выбрать замену из руки"};
+    }
+
     getHandBuildStatus(index, options = {}) {
         const data = this.state, card = data.player && data.player.hand[index];
         if (!card) return {cost: 0, reason: null};
         const baseCost = this.getBuildCost(index), city = data.playerDistricts[data.userSlot] || [];
         const frameworkIndex = options.goldOnly ? undefined : options.frameworkIndex !== undefined ? options.frameworkIndex
-            : data.userAction === "framework" ? data.districtSource : undefined;
+            : data.userAction === "framework" || data.mirrorReplacement?.action === "framework" ? data.districtSource : undefined;
         const selectedNecropolis = !options.goldOnly && data.userAction === "necropolis" && data.buildTarget === index;
         const selectedDen = !options.goldOnly && data.userAction === "den_of_thieves" && data.buildTarget === index;
         const paymentCards = new Set((data.cardChosen || []).filter(cardIndex => Number.isInteger(cardIndex) && cardIndex !== index && data.player.hand[cardIndex])).size;
@@ -2065,12 +2767,18 @@ class Game extends React.Component {
 
         const candidates = [];
         const addCandidate = (building, price, removeIndex) => candidates.push({building, price, removeIndex});
+        const mirrorDistricts = card.type === "mirror_hall" && !options.goldOnly && !options.mirrorSelfOnly && !options.mirrorTarget
+            ? this.getForeignMirrorDistricts() : [];
+        const addFrameworkCandidates = removeIndex => {
+            addCandidate(card, 0, removeIndex);
+            for (const building of mirrorDistricts) addCandidate(building, 0, removeIndex);
+        };
         if (options.mirrorTarget) {
             const [slot, targetIndex] = options.mirrorTarget;
             const building = (data.playerDistricts[slot] || [])[targetIndex];
-            if (building) addCandidate(building, baseCost);
+            if (building && (frameworkIndex === undefined || city[frameworkIndex]?.type === "framework")) addCandidate(building, cost, frameworkIndex);
         } else if (frameworkIndex !== undefined) {
-            if (city[frameworkIndex] && city[frameworkIndex].type === "framework") addCandidate(card, 0, frameworkIndex);
+            if (city[frameworkIndex]?.type === "framework") addFrameworkCandidates(frameworkIndex);
         } else if (selectedNecropolis) {
             city.forEach((_, removeIndex) => addCandidate(card, 0, removeIndex));
         } else if (selectedDen) {
@@ -2078,21 +2786,14 @@ class Game extends React.Component {
         } else {
             addCandidate(card, baseCost);
             if (!options.goldOnly) {
-                if (card.type === "mirror_hall") {
-                    Object.entries(data.playerDistricts).forEach(([slot, buildings]) => {
-                        if (Number(slot) === data.userSlot) return;
-                        buildings.forEach(building => {
-                            if (building.type !== "theater") addCandidate(building, baseCost);
-                        });
-                    });
-                }
+                for (const building of mirrorDistricts) addCandidate(building, baseCost);
                 if (card.type === "den_of_thieves") addCandidate(card, Math.max(0, baseCost - (data.player.hand.length - 1)));
                 city.forEach((building, removeIndex) => {
-                    if (building.type === "framework" || card.type === "necropolis") addCandidate(card, 0, removeIndex);
+                    if (building.type === "framework") addFrameworkCandidates(removeIndex);
+                    else if (card.type === "necropolis") addCandidate(card, 0, removeIndex);
                 });
             }
         }
-        const citySize = data.citySize || CitadelsSetup.getCitySize(Object.keys(data.playerCharacter || {}).length, this.getGameRules());
         const gold = data.playerGold && data.playerGold[data.userSlot] || 0;
         const goldNeeded = baseCost - gold;
         const canFinance = !options.goldOnly && !selectedDen && data.player.action === "cardinal-action"
@@ -2102,16 +2803,16 @@ class Game extends React.Component {
         reason = "Сначала завершите обязательное действие";
         for (const {building, price, removeIndex} of candidates) {
             const failures = [
+                CitadelsSetup.getCharacterBuildRestriction(data.currentCharacter, building, data.player.shamanForbiddenKind),
                 data.buildDistricts === 0 && building.type !== "stable" && !card.wizard
-                    && !(building.kind === 6 && data.currentCharacter === "6_3") ? "Достигнут лимит строительства в ход" : null,
+                    && !CitadelsSetup.hasUnlimitedColorBuild(data.currentCharacter, building) ? "Достигнут лимит строительства в ход" : null,
                 building.type === "secret_vault" ? "Тайное убежище нельзя построить" : null,
-                building.type === "monument" && CitadelsSetup.getCityDistrictCount(city.filter((_, districtIndex) => districtIndex !== removeIndex)) + 2 >= citySize
-                    ? "Монумент нельзя построить как последний квартал" : null,
                 !this.canBuildDistrictType(building.type, removeIndex) ? "Превышен лимит повторяющихся кварталов" : null,
                 gold < price && !(canFinance && price === baseCost) ? "Недостаточно золота" : null
             ];
             const failure = failures.findIndex(Boolean);
-            if (failure === -1) return {cost, reason: null};
+            if (failure === -1) return {cost, reason: null,
+                requiresFramework: removeIndex !== undefined && frameworkIndex === undefined && card.type !== "necropolis"};
             // Explain the remaining obstacle of the closest legal construction method.
             if (failure > closestFailure) {
                 closestFailure = failure;
@@ -2121,10 +2822,20 @@ class Game extends React.Component {
         return {cost, reason};
     }
 
-    getHandBuildHint(index) {
+    getHandBuildHint(index, status) {
+        if (this.state.userAction === "mixed-income") return undefined;
+        if (this.state.userAction === "restore") {
+            const data = this.state, city = data.playerDistricts[data.userSlot], outgoing = data.districtSource;
+            const reason = this.getRestorationReason(outgoing, index);
+            if (reason) return reason;
+            if (data.player.hand[index]?.type === "mirror_hall") return "Бесплатная замена. Выберите квартал для копирования";
+            const after = city.map((card, i) => i === outgoing ? data.player.hand[index] : card);
+            return "Бесплатная замена. Размер города " + CitadelsSetup.getCityDistrictCount(city) + " → " + CitadelsSetup.getCityDistrictCount(after);
+        }
+        if (!this.state.userAction && this.state.player.action === "restorer-action") return "Сначала выберите постройку в своём городе";
         if (this.state.userAction === "flea_market")
             return "Нажмите, чтобы обменять карту Барахолкой";
-        const {cost, reason} = this.getHandBuildStatus(index);
+        const {cost, reason} = status || this.getHandBuildStatus(index);
         return reason || "Стоимость постройки: " + cost;
     }
 
@@ -2236,7 +2947,7 @@ class Game extends React.Component {
     }
 
     canUseDistrictActions(data = this.state) {
-        return data.phase === 2 && data.currentPlayer === data.userSlot && !!data.player
+        return data.phase === 2 && data.currentPlayer === data.userSlot && !!data.player && data.currentCharacter !== "1_2"
             && !(data.witched === data.currentCharacter && data.witchedstate === 2)
             && !(data.blackmailed || []).includes(data.currentCharacter)
             && !["magistrate-open", "seer-return", "blackmailed-response", "blackmailed-open", "emperor-nores-action"].includes(data.player.action);
@@ -2295,6 +3006,49 @@ class Game extends React.Component {
         this.socket.emit('forgery-action', sourceIndex)
     }
 
+    getPuppeteerTargets(data = this.state) {
+        if (data.phase !== 2 || data.currentPlayer !== data.userSlot || data.userAction || data.currentCharacter !== "1_4"
+            || data.player?.action !== "puppeteer-action" || data.puppeteerMarks?.length) return [];
+        const slots = Object.keys(data.playerCharacter).map(Number).filter(slot =>
+            slot !== data.userSlot && data.playerCharacter[slot].length === 1);
+        return slots.length >= 2 ? slots : [];
+    }
+
+    isPuppeteerTarget(slot, data = this.state) {
+        return this.getPuppeteerTargets(data).includes(slot);
+    }
+
+    handlePuppeteerTarget(slot) {
+        const data = this.state, first = data.puppeteerTarget;
+        if (!this.isPuppeteerTarget(slot)) return;
+        if (!first) {
+            this.setState({puppeteerTarget: {slot, user: data.playerSlots[slot]}});
+            return;
+        }
+        if (first.slot !== slot && this.isPuppeteerTarget(first.slot) && data.playerSlots[first.slot] === first.user)
+            this.socket.emit("puppeteer-swap", data.turnId, [first.slot, slot]);
+        this.setState({puppeteerTarget: null});
+    }
+
+    canPredictPuppeteerRole(slot, data = this.state) {
+        return data.phase === 2 && data.currentPlayer === data.userSlot && data.currentCharacter === "1_4"
+            && data.player?.action === "puppeteer-predict" && data.playerCharacter[slot]?.length === 1
+            && data.puppeteerMarks?.some(mark => mark.slot === slot && !mark.predicted);
+    }
+
+    handlePuppeteerPrediction(slot) {
+        if (this.state.userAction || !this.canPredictPuppeteerRole(slot)) return;
+        this.setUserAction("puppeteer-guess", {puppeteerTarget: {slot, user: this.state.playerSlots[slot]}});
+    }
+
+    handlePuppeteerGuess(role) {
+        const data = this.state, target = data.puppeteerTarget;
+        if (data.userAction !== "puppeteer-guess" || !target || !this.canPredictPuppeteerRole(target.slot)
+            || data.playerSlots[target.slot] !== target.user || role === "1_4" || !data.characterInGame.includes(role)) return;
+        this.socket.emit("puppeteer-guess", data.turnId, target.slot, role);
+        this.handleStopUserAction();
+    }
+
     handleActionRank1(char) {
         if (this.state.player.action == 'assassin-action') this.socket.emit("kill-character", char);
         if (this.state.player.action == 'witch-action') this.socket.emit("bewitch-character", char);
@@ -2309,10 +3063,16 @@ class Game extends React.Component {
 
     handleActionRank2(char) {
         if (this.state.player.action == 'thief-action') this.socket.emit("rob-character", char);
-        if (this.state.player.action == 'blackmailer-action') {
+        const data = this.state;
+        if (data.player.action === "bandit-action" && data.currentCharacter === "2_4" && !data.banditMarks.share
+            && data.phase === 2 && data.currentPlayer === data.userSlot && data.banditMarks.tribute !== char
+            && CitadelsSetup.canBanditMark(data, char)) {
+            this.socket.emit("bandit-mark", data.turnId, "select", char);
+        }
+        if (data.player.action === "blackmailer-action") {
             this.toggleCardChoose(char);
-            if (this.state.cardChosen.length == 2) {
-                this.socket.emit("threat-character", this.state.cardChosen[0], this.state.cardChosen[1]);
+            if (data.cardChosen.length === 2) {
+                this.socket.emit("threat-character", ...data.cardChosen);
                 this.handleStopUserAction();
             }
         }
@@ -2342,11 +3102,13 @@ class Game extends React.Component {
         this.setState(Object.assign(this.state, {
             userAction: action,
             cardChosen: [],
+            puppeteerTarget: null,
             playerChosen: null,
             buildTarget: null,
             districtSource: null,
             fleaMarketContext: null,
             mirrorTarget: null,
+            mirrorReplacement: null,
         }, params));
     }
 
@@ -2354,19 +3116,33 @@ class Game extends React.Component {
         this.setState(Object.assign(this.state, {
             userAction: null,
             cardChosen: [],
+            puppeteerTarget: null,
             playerChosen: null,
             buildTarget: null,
             districtSource: null,
             fleaMarketContext: null,
-            mirrorTarget: null
+            mirrorTarget: null,
+            mirrorReplacement: null
         }));
     }
 
     handleClickBuilding(slot, card) {
         if (!this.state.player) return;
-        if (!this.state.userAction && this.state.player.action === "diplomat-action"
-            && this.state.cardChosen[0] === slot && this.state.cardChosen[1] === card)
-            return this.setState({cardChosen: []});
+        if (this.state.userAction === "restore") {
+            if (slot === this.state.userSlot && card === this.state.districtSource) this.handleStopUserAction();
+            return;
+        }
+        const diplomat = !this.state.userAction && this.state.player.action === "diplomat-action";
+        if (diplomat && this.state.cardChosen.length === 2) {
+            const [chosenSlot, chosenCard] = this.state.cardChosen;
+            if (!this.hasDiplomatDistrict(chosenSlot, chosenCard) || (chosenSlot === slot && chosenCard === card))
+                return this.setState({cardChosen: []});
+        }
+        const restoration = this.getRestorerTarget(slot, card);
+        if (restoration) {
+            if (restoration.available) this.setUserAction("restore", {districtSource: card, restoreRevision: this.state.stateRevision});
+            return;
+        }
         const target = this.getRankEightTarget(slot, card);
         if (target && !target.available) return;
         if (this.state.userAction === "mirror_hall") {
@@ -2375,18 +3151,15 @@ class Game extends React.Component {
                 this.handleBuildMirror(slot, card);
             return;
         }
-        if (!this.state.userAction && this.state.player.action === 'diplomat-action') {
-            if (!this.state.cardChosen.length)
-                return this.setState(Object.assign(this.state, {cardChosen: [slot, card]}));
-            if (slot === this.state.userSlot && slot === this.state.cardChosen[0])
-                return this.setState(Object.assign(this.state, {cardChosen: [slot, card]}));
-            if (slot !== this.state.userSlot && this.state.userSlot !== this.state.cardChosen[0])
-                return this.setState(Object.assign(this.state, {cardChosen: [slot, card]}));
-
-            if (this.state.cardChosen[0] === this.state.userSlot)
-                this.socket.emit('exchange-districts', this.state.cardChosen[1], slot, card);
+        if (diplomat) {
+            if (!target) return;
+            const [chosenSlot, chosenCard] = this.state.cardChosen;
+            if (chosenSlot == null || (slot === this.state.userSlot) === (chosenSlot === this.state.userSlot))
+                return this.setState({cardChosen: [slot, card]});
+            if (chosenSlot === this.state.userSlot)
+                this.socket.emit('exchange-districts', chosenCard, slot, card);
             else
-                this.socket.emit('exchange-districts', card, this.state.cardChosen[0], this.state.cardChosen[1]);
+                this.socket.emit('exchange-districts', card, chosenSlot, chosenCard);
             this.handleStopUserAction();
             return;
         }
@@ -2400,7 +3173,9 @@ class Game extends React.Component {
             this.handleStopUserAction();
             return;
         }
-        if (this.state.player.action === 'warlord-action') return this.socket.emit("destroy", slot, card);
+        if (target && this.state.player.action === "strategist-action")
+            return this.socket.emit("strategist-return", slot, card, this.state.stateRevision);
+        if (target && this.state.player.action === 'warlord-action') return this.socket.emit("destroy", slot, card);
         if (this.state.player.action === 'marshal-action') return this.socket.emit("seize-district", slot, card);
         if (this.state.player.action === 'artist-action') return this.socket.emit("beautify", slot, card);
     }
@@ -2441,7 +3216,7 @@ class Game extends React.Component {
     }
 
     handleClickStop() {
-        popup.confirm({content: `Игра будет закончена. Вы уверены?`}, (evt) => evt.proceed && this.socket.emit("abort-game"));
+        popup.confirm({content: "Завершить партию без победителя?"}, (evt) => evt.proceed && this.socket.emit("abort-game"));
     }
 
     handleToggleTeamLockClick() {
@@ -2498,7 +3273,9 @@ class Game extends React.Component {
         if (e.isPrimary === false || e.button !== 0) return;
         this.handleBodyRelease();
         this.suppressCardClick = false;
-        if (!node || node.classList.contains("no-zoom") || (!immediate && window.innerWidth < 750)) return;
+        if (!node || node.classList.contains("no-zoom")) return;
+        const ownHandFan = node.matches(".control-section:has(.choose-card) .hand-section .card-item");
+        if (!immediate && window.innerWidth < 750 && !ownHandFan) return;
         e.stopPropagation();
         const press = {node, pointerId: e.pointerId, previewShown: false}, startX = e.clientX, startY = e.clientY;
         this.cardPress = press;
@@ -2551,7 +3328,7 @@ class Game extends React.Component {
 
     getDisplayedDistricts(slot) {
         const data = this.state, city = data.playerDistricts[slot] || [];
-        if (data.phase !== 0 || data.winnerPlayer == null) return city;
+        if (!CitadelsSetup.getGameEndReason(data)) return city;
         const details = CitadelsSetup.getPlayerScoreDetails(data, slot);
         const bonus = details && details.bonuses.find(item => item.id === "secret_vault");
         const vaultCount = bonus && Number.isSafeInteger(bonus.points / 3) ? Math.max(0, bonus.points / 3) : 0;
@@ -2581,7 +3358,7 @@ class Game extends React.Component {
             magicianAction = data.player && data.player.action === 'magician-action' && data.phase === 2,
             emperor = data.player && ['emperor-action', 'emperor-nores-action'].includes(data.player.action) && data.phase === 2,
             emperorAction = data.player && data.userAction === 'emperor' && data.phase === 2,
-            abbatIncome = data.player && data.userAction === 'abbat' && data.phase === 2,
+            mixedIncome = data.player && data.userAction === 'mixed-income' && data.phase === 2,
             seerAction = data.player && data.player.action === 'seer-action' && data.phase === 2,
             seerReturnAction = data.player && data.player.action === 'seer-return' && data.phase === 2,
             spyUserAction = data.player && data.userAction === 'spy' && data.phase === 2,
@@ -2596,16 +3373,20 @@ class Game extends React.Component {
                 className="kicked">Disconnected{this.state.disconnectReason ? ` (${this.state.disconnectReason})` : ""}</div>);
         else if (this.state.inited) {
             const
+                gameEndReason = CitadelsSetup.getGameEndReason(data),
                 activeSlots = Object.keys(data.playerCharacter),
                 slots = (!data.teamsLocked
                     ? (data.phase === 0 ? data.playerSlots
                         .map((value, slot) => !data.teamsLocked ? slot : value) : activeSlots)
                     : activeSlots).map((n) => parseInt(n));
+            const predicting = data.userAction === "puppeteer-guess";
             const districtCardsMinimized = data.player && data.currentPlayer === data.userSlot && ((data.phase === 1)
-                || data.phase == 3 || data.phase === 2 && (['assassin-action', 'thief-action', 'witch-action', 'blackmailer-action', 'magistrate-action'].includes(data.player.action))
+                || data.phase == 3 || data.phase === 2 && (['assassin-action', 'thief-action', 'witch-action', 'blackmailer-action', 'bandit-action', 'magistrate-action'].includes(data.player.action) || predicting)
                 && !necropolisAction && !denOfThievesAction);
             let
                 userActionText = {
+                    "puppeteer-guess": "Предскажите персонажа на слоте",
+                    restore: "Выберите карту из руки, которая заменит постройку",
                     magician: "Выберите карты для сброса",
                     arsenal: "Выберите постройку для сноса",
                     framework: "Выберите карту для постройки",
@@ -2617,7 +3398,7 @@ class Game extends React.Component {
                     necropolis: "Вы можете выбрать квартал для разрушения",
                     den_of_thieves: "Вы можете выбрать карты для оплаты",
                     emperor: "Выберите ресурс, за который вы отдадите корону",
-                    abbat: "Количество дохода, получаемое картами",
+                    "mixed-income": "Выберите число карт. Остаток получите золотом.",
                     spy: "Выберите вид квартала",
                     "cardinal-action-player": "Выберите покупателя",
                     "cardinal-action-cards": "Выберите карты для продажи"
@@ -2628,22 +3409,26 @@ class Game extends React.Component {
             if (data.incomeAction && !magistrateOpenAction) {
                 const kindIncome = data.currentCharacter.split('_')[0];
                 incomeValue = CitadelsSetup.getColorIncome(data.playerDistricts[data.userSlot] || [], Number(kindIncome));
+                if (data.currentCharacter === "5_4") incomeValue *= 2;
             }
             const canTakeResource = !data.tookResource && !magistrateOpenAction && !seerReturnAction;
             return (
+                <CitadelsEmoteUI.Provider key={data.userId} viewer={data.userId} roomId={this.roomId} socket={this.socket} onShowEmote={this.onShowEmote}>
                 <div
                     className={cs(`game`, {
-                        "double-roles": data.phase > 0 && Object.keys(data.playerCharacter).length <= 3,
-                        "game-end": data.winnerPlayer != null,
+                        "double-roles": (data.phase > 0 || data.finishingRound) && Object.keys(data.playerCharacter).length <= 3,
+                        "game-end": !!gameEndReason,
                         "isPlayer": data.playerSlots.includes(data.userId) && data.phase !== 0 && data.winnerPlayer == null
                     })}
                     onMouseUp={(evt) => this.handleBodyRelease(evt)}>
                     <CommonRoom state={this.state} app={this}/>
-                    {data.phase !== 0 || data.winnerPlayer != null ?
+                    {data.phase !== 0 || gameEndReason ?
                         <div className={cs("character-section", `characters-count-${data.characterInGame.length}`)}>
                             <div className="cards-list">
                                 {data.characterInGame.map((card, id) => {
                                     const
+                                        banditMark = data.banditMarks?.tribute === card ? "tribute" : data.banditMarks?.share === card ? "share" : null,
+                                        rankEightAction = data.rankEightAction?.role === card ? data.rankEightAction : null,
                                         magistrated = data.magistrated.includes(card),
                                         blackmailed = data.blackmailed.includes(card),
                                         robbed = card === data.robbed,
@@ -2651,11 +3436,12 @@ class Game extends React.Component {
                                         witched = card === data.witched,
                                         trueBlackmailed = data.trueBlackmailed === card || (data.player && data.player.trueBlackmailed === card && data.blackmailed.includes(card)),
                                         trueMagistrated = data.trueMagistrated === card || (data.player && data.player.trueMagistrated === card && data.magistrated.includes(card));
-                                    return <div className={cs("token-slot", {
+                                    return <div key={card} data-role-token={card} className={cs("token-slot", {
                                         discard: ~data.characterFace.indexOf(card),
                                     })}>
                                         <div className={cs("status", {
                                             "two-icons": (magistrated || trueMagistrated) && (robbed || blackmailed || trueBlackmailed),
+                                            "with-bandit": (magistrated || trueMagistrated) && !!banditMark,
                                             magistrated, blackmailed, robbed, assassined, witched
                                         })}>
                                             {assassined ?
@@ -2688,7 +3474,21 @@ class Game extends React.Component {
                                                 : null}
                                         </div>
                                         <Card key={id} card={card} type="character" game={this}
-                                              isToken={true}/>
+                                              isToken={true} rankEightAction={rankEightAction}/>
+                                        {rankEightAction && <svg className="rank-eight-action-mark" aria-hidden="true" viewBox="0 0 24 24">
+                                            <path d={rankEightMarkPaths[card]}/>
+                                        </svg>}
+                                        {card === "9_3" && <div className="payout-layer token-payout-layer">
+                                            {data.receiptEffects?.filter(receipt => receipt.slot === null && receipt.character === card)
+                                                .map(receipt => <PayoutAmount key={receipt.id} income={receipt} source="token"/>)}
+                                        </div>}
+                                        {banditMark && <span role="img"
+                                            className={cs("citadels-bandit-mark", "bandit-" + banditMark, {
+                                                active: banditMark === "share" && data.banditShareSlot != null
+                                            })}
+                                            aria-label={banditMark === "tribute" ? "Разбойница: 1 золотой и 1 карта"
+                                                : data.banditShareSlot == null ? "Разбойница: половина поступлений после раскрытия"
+                                                : "Разбойница: половина поступлений до конца раунда"}/>}
                                     </div>;
                                 })}
                             </div>
@@ -2696,9 +3496,12 @@ class Game extends React.Component {
                         </div>
                         : null}
                     <div className="players-section">
-                        {slots.map((slot) => (<PlayerSlot data={data} slot={slot} game={this}/>))}
+                        {slots.map((slot) => (<PlayerSlot key={slot} data={data} slot={slot} game={this}/>))}
                     </div>
-                    <div className="control-section">
+                    <div className="control-section" style={data.phase === 3 && data.player ? {
+                        "--hand-count": data.player.hand?.length || 0,
+                        "--choice-count": data.player.choose?.length || 0
+                    } : undefined}>
                         {data.player && data.player.hand ?
                             <div className={cs("hand-section", {noAction: !districtCardsMinimized})}>
                                 <div className={cs('cards-list', {minimized: districtCardsMinimized})}>
@@ -2714,7 +3517,7 @@ class Game extends React.Component {
                             <div className="action-section">
                                 {data.phase == 1 ?
                                     <div className={
-                                        "choose-character"
+                                        "choose-character character-draft"
                                         + (data.player.action === "discard" ? " discard" : "")
                                     }>
                                         <div
@@ -2728,34 +3531,25 @@ class Game extends React.Component {
                                         </div>
                                     </div>
                                     : null}
-                                {data.phase == 2 && ['assassin-action', 'witch-action', 'magistrate-action'].includes(data.player.action) && !data.userAction ?
-                                    <div className="choose-character">
-                                        <p className="status-text">Выберите персонажа
-                                            для {data.player.action === "witch-action" ? "колдовства" :
-                                                data.player.action === "assassin-action" ? "убийства" :
-                                                    data.cardChosen.length == 0 ? "ордера" : "блефа"}</p>
-                                        <div className="cards-list">
-                                            {data.characterInGame.filter(id => !(~data.characterFace.indexOf(id) || data.characterInGame.indexOf(id) < 1)).map((card, id) => (
-                                                <Card key={id} card={card} type="character" game={this}
-                                                      onClick={() => this.handleActionRank1(card)}/>
-                                            ))}
-                                        </div>
-                                    </div>
-                                    : null}
-                                {data.phase == 2 && ['thief-action', 'blackmailer-action'].includes(data.player.action) && !data.userAction ?
-                                    <div className="status-text" className="choose-character">
-                                        <p className="status-text" className="status-text">Выберите персонажа
-                                            для {data.player.action === "thief-action" ? "воровства" :
-                                                data.cardChosen.length == 0 ? "шантажа" : "блефа"}</p>
-                                        <div className="cards-list">
-                                            {data.characterInGame.filter(id => !(~data.characterFace.indexOf(id) || [data.assassined, data.witched].includes(id) || data.characterInGame.indexOf(id) < 2))
-                                                .map((card, id) => (
-                                                    <Card key={id} card={card} type="character" game={this}
-                                                          onClick={() => this.handleActionRank2(card)}/>
-                                                ))}
-                                        </div>
-                                    </div>
-                                    : null}
+                                {data.phase === 2 && !data.userAction && data.player.action === "puppeteer-action" ?
+                                    <CharacterChoice game={this} prompt={!this.getPuppeteerTargets().length ? "Для обмена нужны два соперника с выбранными персонажами" :
+                                        data.puppeteerTarget ? "Выберите второго соперника для обмена" : "Выберите двух соперников для обмена"}
+                                        roles={[]}/> : null}
+                                {data.phase === 2 && !data.userAction && ["assassin-action", "witch-action", "magistrate-action"].includes(data.player.action) ?
+                                    <CharacterChoice game={this}
+                                        prompt={"Выберите персонажа для " + (data.player.action === "witch-action" ? "колдовства" :
+                                            data.player.action === "assassin-action" ? "убийства" : data.cardChosen.length ? "блефа" : "ордера")}
+                                        roles={data.characterInGame.filter((id, index) => index > 0 && !data.characterFace.includes(id))}
+                                        onChoose={role => this.handleActionRank1(role)}/> : null}
+                                {data.phase === 2 && !data.userAction && ["thief-action", "blackmailer-action", "bandit-action"].includes(data.player.action) ?
+                                    <CharacterChoice game={this}
+                                        selected={data.player.banditDraft}
+                                        prompt={data.player.action === "bandit-action"
+                                            ? (data.player.banditDraft || data.banditMarks.tribute ? "Второй жетон: половина поступлений (по желанию)" : "Первый жетон: 1 золотой и 1 карта (по желанию)")
+                                            : "Выберите персонажа для " + (data.player.action === "thief-action" ? "воровства" : data.cardChosen.length ? "блефа" : "шантажа")}
+                                        roles={data.characterInGame.filter(id => CitadelsSetup.canBanditMark(data, id)
+                                            && (data.player.action === "bandit-action" ? id !== data.banditMarks.tribute : id !== data.witched))}
+                                        onChoose={role => this.handleActionRank2(role)}/> : null}
                                 {data.phase == 2 && data.player.action === "seer-return" ?
                                     <div className="status-text" className="choose-character">
                                         <p className="status-text" className="status-text">Выберите карту, чтобы отдать
@@ -2772,6 +3566,8 @@ class Game extends React.Component {
                                     : null}
                                 {data.phase == 2 && !data.userAction ?
                                     <div className="action-button action-toolbar">
+                                        {data.player.action === "bandit-action" && data.player.banditDraft ?
+                                            <button onClick={() => this.socket.emit("bandit-mark", data.turnId, "apply", data.player.banditDraft)}>Применить</button> : null}
                                         {canTakeResource ?
                                             <button onClick={() => this.handleTakeResource('coins')}>Получить {2 + CitadelsSetup.countDistricts(data.playerDistricts[data.userSlot] || [], 'gold_mine')} золота</button> : null}
                                         {canTakeResource ?
@@ -2819,14 +3615,18 @@ class Game extends React.Component {
                                         {seerAction ?
                                             <button onClick={() => this.handleSeerAction()}>Действие провидицы
                                             </button> : null}
+                                        {data.player.action === "collector-search" ? <React.Fragment>
+                                            <button onClick={() => this.socket.emit("collector-search", "hand", data.turnId)}>Добрать по типам в руке</button>
+                                            <button onClick={() => this.socket.emit("collector-search", "city", data.turnId)}>Добрать по типам в городе</button>
+                                            <button onClick={() => this.socket.emit("collector-search", "special", data.turnId)}>Добрать 2 особых квартала</button>
+                                        </React.Fragment> : null}
                                         {this.state.player.action === 'scholar-action' ?
                                             <button onClick={() => this.handleScholar()}>Раскопать
                                                 карту</button> : null}
                                         {!magistrateOpenAction && !seerReturnAction ? <DistrictActions game={this} data={data}/> : null}
                                         {incomeValue ?
-                                            <button onClick={() => this.handleTakeIncome()}>Получить
-                                                доход ({incomeValue})</button> : null}
-                                        {data.tookResource && !magistrateOpenAction && !blackmailedResponseAction
+                                            <button onClick={() => this.handleTakeIncome(data.turnId)}>{data.currentCharacter === "6_4" ? "Получить особые очки" : "Получить доход"} ({incomeValue})</button> : null}
+                                        {data.tookResource && data.player.action !== "witch-action" && !magistrateOpenAction && !blackmailedResponseAction
                                         && !blackmailedOpenAction && !emperorAction && !emperor && !seerReturnAction ?
                                             <button onClick={() => this.handleEndTurn()}>Конец хода</button> : null}
                                     </div>
@@ -2836,24 +3636,27 @@ class Game extends React.Component {
                                     <div className="choose-card">
                                         <div className="action-button action-toolbar prompt-toolbar">
                                             <div className="action-prompt"><p className="status-text">{
-                                                data.player.action === "district-peek" ? "Башня прорицателя: верхние карты по порядку (только просмотр)"
-                                                    : data.player.action !== "spy-cards" ? "Выберите карту" : "Просмотр карт"
+                                                this.getCardChoicePrompt(data.player)
                                             }</p></div>
                                             {data.player.action === "district-peek" ? <button onClick={() => this.handleCloseDistrictPeek()}>Закрыть просмотр</button> : null}
                                             {data.player.action === "spy-cards" ? <button onClick={() => this.handleSpyCardsEnd()}>Продолжить</button> : null}
                                         </div>
-                                        <div className="cards-list minimized" style={{"--choose-card-gaps": Math.max(1, (data.player.choose || []).length - 1)}}>
+                                        <div className="cards-list minimized">
                                             {data.player && data.player.choose && data.player.choose.map((card, id) => (
                                                 <Card key={id} card={card} type="card" game={this} id={id}
-                                                      onClick={["district-peek", "spy-cards"].includes(data.player.action) ? undefined : () => this.handleTakeCard(id)}/>
+                                                      onClick={["district-peek", "spy-cards"].includes(data.player.action) ? undefined : () => this.handleTakeCard(id, data.player, data.turnId)}/>
                                             ))}
                                         </div>
                                     </div>
                                     : null}
                                 {data.userAction ?
-                                    <div className={data.userAction === "conspirators_house" ? "conspirators-panel" : undefined}>
-                                        <div className={cs("action-button action-toolbar prompt-toolbar", {"conspirators-actions": data.userAction === "conspirators_house"})}>
-                                            <div className="action-prompt"><p className="status-text">{userActionText}</p></div>
+                                    <div className={data.userAction === "conspirators_house" || predicting ? "conspirators-panel" : undefined}>
+                                        <div className={cs("action-button action-toolbar prompt-toolbar", {
+                                            "conspirators-actions": data.userAction === "conspirators_house" || predicting,
+                                            "puppeteer-guess-actions": predicting
+                                        })}>
+                                            <div className="action-prompt"><p className="status-text"
+                                                data-citadels-name-slot={predicting ? data.puppeteerTarget?.slot : undefined}>{userActionText}</p></div>
                                             <button onClick={() => this.handleStopUserAction()}>Отмена действия</button>
 
                                             {(magicianAction || denOfThievesAction)
@@ -2861,7 +3664,9 @@ class Game extends React.Component {
                                                     onClick={() => this.handleApplyAction(data.userSlot, data.cardChosen)}>
                                                     {data.userAction === "magician" ? "Применить" : "Построить"}
                                                 </button> : null}
-                                            {data.userAction === "mirror_hall" && this.canBuildDistrictType("mirror_hall") ? <button onClick={() => this.handleBuildMirror()}>Построить без эффекта за {this.getBuildCost(data.buildTarget)}</button> : null}
+                                            {data.userAction === "mirror_hall" && this.canBuildMirrorItself() ? <button onClick={() => this.handleBuildMirror()}>
+                                                {data.mirrorReplacement ? "Оставить Чертог без эффекта" : "Построить без эффекта за " + this.getBuildCost(data.buildTarget)}
+                                            </button> : null}
                                             {(necropolisAction || denOfThievesAction)
                                                 ? <button
                                                     onClick={() => this.handleClickBuildForGold()}>
@@ -2877,13 +3682,14 @@ class Game extends React.Component {
                                             {(emperorAction) ?
                                                 <button onClick={() => this.handleEmperor(null, 'card')}>Получить
                                                     карту</button> : null}
-                                            {(abbatIncome && incomeValue) ?
-                                                ([...Array(incomeValue + 1).keys()].map((i) => (
-                                                    <button
-                                                        onClick={() => this.handleAbbatIncome(i)}>{i} к.</button>))) : null}
-                                            {data.userAction === "conspirators_house" ? <div className="cards-list choose-character conspirators-characters">
-                                                {data.characterInGame.map(character => <Card key={character} type="character" card={character} game={this}
-                                                    onClick={() => this.handleConspiratorsTarget(character)}/>)}
+                                            {(mixedIncome && incomeValue) ?
+                                                Array.from({length: incomeValue + 1}, (_, cards) =>
+                                                    <button key={cards} onClick={() => this.handleMixedIncome(cards)}
+                                                        aria-label={`Карт ${cards}, золота ${incomeValue - cards}`}>{cards}к</button>) : null}
+                                            {data.userAction === "conspirators_house" || predicting ? <div className="cards-list choose-character conspirators-characters">
+                                                {data.characterInGame.filter(character => !predicting || character !== "1_4").map(character =>
+                                                    <Card key={character} type="character" card={character} game={this}
+                                                        onClick={() => predicting ? this.handlePuppeteerGuess(character) : this.handleConspiratorsTarget(character)}/>)}
                                             </div> : null}
                                             {spyUserAction ?
                                                 <button onClick={() => this.handleSpyChooseDistrict(4)}>Дворянский
@@ -2921,8 +3727,13 @@ class Game extends React.Component {
                     {data.showCardsPanel ?
                         <SetupViewer data={data} game={this}/>
                         : ""}
-                    <div className="host-controls panel">
-                        <div className="side-buttons">
+                    <div className="host-controls panel cit-room-tools">
+                        <button type="button" className="cit-room-tools-trigger" aria-label="Действия комнаты"
+                                aria-controls="cit-room-actions">
+                            <i className="settings-hover-button material-icons" aria-hidden="true">settings</i>
+                        </button>
+                        <div className="side-buttons" id="cit-room-actions">
+                            <CitadelsEmoteUI.SettingsButton/>
                             {this.state.userId === this.state.hostId ?
                                 <i onClick={() => this.socket.emit("set-room-mode", false)}
                                    className="material-icons exit settings-button">store</i> : ""}
@@ -2945,7 +3756,7 @@ class Game extends React.Component {
                                 : ""}
                             {!isHost || data.phase !== 0
                                 ? (<i onClick={() => this.handleClickShowCards()}
-                                      title="Посмотреть сетап партии" className="material-icons settings-button">amp_stories</i>)
+                                      title="Посмотреть настройки партии" className="material-icons settings-button">amp_stories</i>)
                                 : ""}
                             <i onClick={() => this.handleToggleSounds()}
                                className="material-icons settings-button"
@@ -2955,9 +3766,9 @@ class Game extends React.Component {
                             <i onClick={() => this.handleClickChangeName()}
                                className="toggle-theme material-icons settings-button">edit</i>
                         </div>
-                        <i className="settings-hover-button material-icons">settings</i>
                     </div>
-                </div>)
+                </div>
+                </CitadelsEmoteUI.Provider>)
         } else return (<div/>);
 
     }

@@ -9,7 +9,7 @@ const utils = require("../utils");
 const characters = players => Array.from({length: [3, 8].includes(players) ? 9 : 8}, (_, i) => (i + 1) + "_1");
 const config = (players = 4) => ({
     format: setup.FORMAT, version: setup.VERSION,
-    districts: {basic: setup.getDefaultBasicCounts(), unique: []},
+    districts: {basic: setup.getDefaultBasicCounts(), unique: {}},
     characters: characters(players),
     timer: setup.normalizeTimerSettings({enabled: false}),
     starting: setup.normalizeStarting(), rules: setup.normalizeRules()
@@ -65,14 +65,14 @@ test("reject malformed maps and unknown or special IDs in basic counts", () => {
         assert.throws(() => setup.normalizeBasicCounts(value), /неизвестное поле/);
     assert.equal({}.polluted, undefined);
 });
-test("all 39 selected unique districts reach the deck, without a 14-card cap", () => {
+test("all selected unique districts reach the deck, without a 14-card cap", () => {
     const deck = utils.createDeck(4, setup.uniqueIds);
-    assert.equal(deck.length, 93);
+    assert.equal(deck.length, 54 + setup.uniqueIds.length);
     for (const id of setup.uniqueIds)
         assert.equal(deck.filter(card => card.type === id).length, 1, id);
 });
-test("selected unique counts of 0, 10, 14, 30 and 39 all match the final deck", () => {
-    for (const count of [0, 10, 14, 30, 39]) {
+test("selected unique counts match the final deck", () => {
+    for (const count of [0, 10, 14, 30, setup.uniqueIds.length]) {
         const selected = setup.uniqueIds.slice(0, count);
         assert.equal(utils.createDeck(4, selected).length, 54 + count);
         assert.equal(setup.getDeckSummary(undefined, selected).total, 54 + count);
@@ -103,10 +103,38 @@ test("unavailable Theater is rejected rather than silently removed", () => {
     assert.equal(utils.createDeck(4, ["theater"]).length, 55);
 });
 test("bad special lists and characters fail predictably", () => {
-    for (const value of [null, {}, "library", [null], ["fake"], ["manor"], ["library", "library"], Array(1)])
+    for (const value of [null, 5, "library", [null], ["fake"], ["manor"], ["library", "library"], Array(1)])
         assert.throws(() => setup.normalizeUniqueDistricts(value));
     for (const value of [null, {}, [], Array(8), characters(4).reverse(), [1,2,3,4,5,6,7,8], characters(4).map(() => "1_1")])
         assert.throws(() => setup.normalizeCharacters(value));
+});
+test("version two exports special counts and upgrades a version-one list", () => {
+    const pack = config();
+    pack.districts.unique = {museum: 12, library: 7, laboratory: 4, theater: 0};
+    const exported = setup.parseSetup(setup.serializeSetup(pack));
+    assert.equal(exported.version, 2);
+    assert.deepEqual(exported.districts.unique, {museum: 12, library: 7, laboratory: 4});
+    assert.equal(setup.getDeckSummary({}, exported.districts.unique).unique, 23);
+    assert.equal(setup.getDeckSummary({}, exported.districts.unique).buildableKinds, 3);
+    for (const invalid of [[{museum: 100}], {museum: -1}, {museum: 1.5}, {museum: "2"}, {stone_bridge: 1}, {"missing": 3}]) {
+        pack.districts.unique = invalid;
+        assert.throws(() => setup.parseSetup(JSON.stringify(pack)));
+    }
+    pack.version = 1;
+    pack.districts.unique = ["museum", "library"];
+    assert.deepEqual(setup.parseSetup(JSON.stringify(pack)).districts.unique, {museum: 1, library: 1});
+    assert.equal(JSON.parse(setup.serializeSetup(pack)).version, 2);
+});
+
+test("special copies obey the per-name city limit and only two early Monuments can count twice", () => {
+    const pack = config(2);
+    pack.districts = {basic: {}, unique: {monument: 3, catacombs: 20, secret_vault: 20}};
+    pack.rules.citySize = 5;
+    assert.ok(setup.getStartErrors(pack, 2).some(error => error.includes("вместимость города: 2")));
+    pack.rules.duplicateLimit = 2;
+    assert.deepEqual(setup.getStartErrors(pack, 2), []);
+    pack.rules.citySize = 6;
+    assert.ok(setup.getStartErrors(pack, 2).some(error => error.includes("вместимость города: 5")));
 });
 test("character availability is checked for starting, independently from JSON structure", () => {
     for (const players of [2, 3, 4, 5, 6, 7, 8])
@@ -135,9 +163,9 @@ for (const players of [2, 3, 4, 5, 6, 7, 8]) {
 test("unique cards count towards the minimum; Secret Vault is not buildable", () => {
     const value = config(4);
     value.districts.basic = {manor: 21};
-    value.districts.unique = ["stable", "keep", "library", "arsenal", "poor_house", "memorial", "secret_vault"];
+    value.districts.unique = {stable: 1, keep: 1, library: 1, arsenal: 1, poor_house: 1, memorial: 1, secret_vault: 1};
     assert.deepEqual(setup.getStartErrors(value, 4), []);
-    value.districts.unique.splice(0, 1);
+    delete value.districts.unique.stable;
     value.districts.basic.manor++;
     assert.ok(setup.getStartErrors(value, 4).some(error => error.includes("разных")));
 });
@@ -154,31 +182,52 @@ test("shuffle preserves identity and every element", () => {
     }
 });
 test("legacy timer normalization uses defaults, clamps and preserves zero", () => {
-    assert.equal(setup.normalizeTimerSettings().characterDurationMs, 90000);
+    assert.equal(setup.normalizeTimerSettings().characterDurationMs, 70000);
     assert.equal(setup.normalizeTimerSettings({preset: "short"}).mainDurationMs, 40000);
     const timer = setup.normalizeTimerSettings({preset: "custom", enabled: false, characterDurationMs: 0, mainDurationMs: 1, responseDurationMs: 999999});
-    assert.deepEqual(timer, {enabled: false, preset: "custom", characterDurationMs: 0, mainDurationMs: 30000, responseDurationMs: 120000});
+    assert.deepEqual(timer, {enabled: false, preset: "custom", characterDurationMs: 0, mainDurationMs: 30000, responseDurationMs: 60000});
+    assert.deepEqual(setup.normalizeTimerSettings({preset: "custom", characterDurationMs: 999999, mainDurationMs: 999999, responseDurationMs: 999999}),
+        {enabled: true, preset: "custom", characterDurationMs: 240000, mainDurationMs: 180000, responseDurationMs: 60000});
     assert.equal(setup.normalizeTimerSettings({characterDurationMs: 0, mainDurationMs: 0, responseDurationMs: 0}).enabled, false);
     assert.equal(setup.normalizeTimerSettings({preset: "toString"}).preset, "normal");
 });
 test("timer maxima and zeros survive file round trips", () => {
     const value = config();
-    value.timer = {enabled: false, preset: "custom", characterDurationMs: 900000, mainDurationMs: 600000, responseDurationMs: 0};
+    value.timer = {enabled: false, preset: "custom", characterDurationMs: 240000, mainDurationMs: 180000, responseDurationMs: 60000};
     const result = setup.parseSetup(setup.serializeSetup(value));
     assert.deepEqual(result.timer, value.timer);
     value.timer.characterDurationMs = 0;
     value.timer.mainDurationMs = 0;
+    value.timer.responseDurationMs = 0;
     assert.deepEqual(setup.parseSetup(setup.serializeSetup(value)).timer, value.timer);
 });
 test("strict timer validation rejects values instead of silently changing them", () => {
-    for (const change of [{enabled: "false"}, {preset: "toString"}, {newDuration: 10}, {mainDurationMs: 1}, {mainDurationMs: -1}, {mainDurationMs: "75000"}, {responseDurationMs: 120001}, {characterDurationMs: 30000.5}])
+    for (const change of [{enabled: "false"}, {preset: "toString"}, {newDuration: 10}, {mainDurationMs: 1}, {mainDurationMs: -1}, {mainDurationMs: "75000"}, {characterDurationMs: 240001}, {mainDurationMs: 180001}, {responseDurationMs: 60001}, {characterDurationMs: 30000.5}])
         assert.throws(() => setup.normalizeTimerSettings(Object.assign(setup.normalizeTimerSettings(), change), true));
+});
+test("timer presets use the requested speeds and fit the strict import limits", () => {
+    for (const [preset, durations] of Object.entries({
+        short: [50000, 40000, 15000], normal: [70000, 60000, 18000], long: [150000, 150000, 40000]
+    })) {
+        const timer = setup.normalizeTimerSettings({preset});
+        assert.deepEqual([timer.characterDurationMs, timer.mainDurationMs, timer.responseDurationMs], durations);
+        const value = config();
+        value.timer = timer;
+        assert.deepEqual(setup.parseSetup(setup.serializeSetup(value)).timer, timer);
+    }
+});
+test("JSON import rejects timers above the new maximum instead of clamping them", () => {
+    for (const [key, duration] of Object.entries({characterDurationMs: 240001, mainDurationMs: 180001, responseDurationMs: 60001})) {
+        const value = config();
+        value.timer[key] = duration;
+        assert.throws(() => setup.parseSetup(JSON.stringify(value)), /Таймер/);
+    }
 });
 test("JSON round trip preserves the entire configuration and does not mutate input", () => {
     const value = config(8);
     value.districts.basic.manor = 0;
     value.districts.basic.tavern = 25;
-    value.districts.unique = setup.uniqueIds.slice();
+    value.districts.unique = Object.fromEntries(setup.uniqueIds.map(id => [id, 1]));
     value.metadata = {presetId: null, futureLabel: "Test deck"};
     const before = JSON.stringify(value);
     assert.deepEqual(setup.parseSetup(setup.serializeSetup(value)), value);
@@ -197,15 +246,15 @@ test("structurally valid configurations can be saved below the current minimum",
 test("malformed, incompatible and oversized files are rejected", () => {
     for (const text of ["{", "null", "[]", "", " ".repeat(setup.MAX_FILE_SIZE + 1)])
         assert.throws(() => setup.parseSetup(text));
-    for (const change of [{version: 2}, {format: "other-game"}, {rules: {unknown: 2}}, {characters: []}, {timer: null}, {districts: {unique: []}}, {metadata: []}])
+    for (const change of [{version: 3}, {format: "other-game"}, {rules: {unknown: 2}}, {characters: []}, {timer: null}, {districts: {unique: {}}}, {metadata: []}])
         assert.throws(() => setup.parseSetup(JSON.stringify(Object.assign(config(), change))));
 });
 
 test("old files receive starting defaults and the automatic city size", () => {
     const value = config(); delete value.starting; delete value.rules;
     const parsed = setup.parseSetup(JSON.stringify(value));
-    assert.deepEqual(parsed.starting, {handSize: 4, minUnique: 0, gold: 2, exactUnique: false, firstCrownReduction: {cards: 0, gold: 0}});
-    assert.deepEqual(parsed.rules, {citySize: null, bonuses: {firstCity: 4, otherCities: 2, allColors: 3}, preventRepeatedRandomDiscard: false, duplicateLimit: 0, diplomatCompleteCity: false, magistrateOverLimit: false});
+    assert.deepEqual(parsed.starting, {handSize: 4, minUnique: 0, gold: 2, exactUnique: false, balanced: false, firstCrownReduction: {cards: 0, gold: 0}});
+    assert.deepEqual(parsed.rules, {citySize: null, bonuses: {firstCity: 4, otherCities: 2, allColors: 3}, preventRepeatedRandomDiscard: false, duplicateLimit: 0, diplomatCompleteCity: false, magistrateOverLimit: false, banditShareOnMagicianExchange: false});
     assert.deepEqual([2,3,4,5,6,7,8].map(players => setup.getCitySize(players)), [7,8,7,7,7,7,7]);
     for (const citySize of [2,10])
         assert.deepEqual([2,3,8].map(players => setup.getCitySize(players, {citySize})), [citySize,citySize,citySize]);
@@ -224,7 +273,7 @@ test("invalid starting settings and city sizes fail instead of being clamped", (
         assert.throws(() => setup.normalizeStarting(value));
     for (const value of [null, [], {extra: 0}, ...[0,1,11,2.5,'7',undefined].map(citySize => ({citySize}))])
         assert.throws(() => setup.normalizeRules(value));
-    assert.deepEqual(setup.normalizeStarting({handSize: 0, minUnique: 0, gold: 0}), {handSize: 0, minUnique: 0, gold: 0, exactUnique: false, firstCrownReduction: {cards: 0, gold: 0}});
+    assert.deepEqual(setup.normalizeStarting({handSize: 0, minUnique: 0, gold: 0}), {handSize: 0, minUnique: 0, gold: 0, exactUnique: false, balanced: false, firstCrownReduction: {cards: 0, gold: 0}});
 });
 test("an incompatible imported character is preserved and gets a named start error", () => {
     const value = config(3); value.characters[8] = '9_2'; value.characters[3] = '4_2';
@@ -244,7 +293,7 @@ test("start validation uses hand size, reserved specials and custom city size", 
     assert.deepEqual(setup.getStartErrors(value, 2), []);
     value.starting.minUnique = 1;
     assert.ok(setup.getStartErrors(value, 2).some(message => /особых кварталов/.test(message)));
-    value.districts.unique = ['library', 'stable'];
+    value.districts.unique = {library: 1, stable: 1};
     assert.deepEqual(setup.getStartErrors(value, 2), []);
     value.rules.citySize = 10;
     assert.ok(setup.getStartErrors(value, 2).some(message => /минимум 20/.test(message)));
@@ -275,7 +324,7 @@ for (const {id, name, minimum} of [
 
 test("Theater survives JSON normalization but prevents starting with fewer than four players", () => {
     const value = config(4);
-    value.districts.unique = ["theater"];
+    value.districts.unique = {theater: 1};
     value.districts.basic.manor++; // Enough cards for the eight-player boundary too.
     const imported = setup.parseSetup(setup.serializeSetup(value));
     const before = JSON.stringify(imported);
@@ -287,7 +336,7 @@ test("Theater survives JSON normalization but prevents starting with fewer than 
     assert.deepEqual(setup.getStartErrors(imported, 8), []);
     imported.characters.pop();
     assert.equal(JSON.stringify(imported), before);
-    assert.deepEqual(imported.districts.unique, ["theater"]);
+    assert.deepEqual(imported.districts.unique, {theater: 1});
 });
 
 test("exact mode is optional in old JSON and survives round trips when explicitly set", () => {
@@ -312,7 +361,7 @@ test("start validation distinguishes total-card sufficiency from basic-card suff
     const value = config(4);
     value.rules.citySize = 2;
     value.districts.basic = {};
-    value.districts.unique = setup.uniqueIds.slice();
+    value.districts.unique = Object.fromEntries(setup.uniqueIds.map(id => [id, 1]));
     value.starting = {handSize: 4, minUnique: 1, gold: 2, exactUnique: false};
     assert.deepEqual(setup.getStartErrors(value, 4), []);
     value.starting.exactUnique = true;
@@ -321,4 +370,19 @@ test("start validation distinguishes total-card sufficiency from basic-card suff
     assert.deepEqual(setup.getStartErrors(value, 4), []);
     value.districts.basic.manor--;
     assert.ok(setup.getStartErrors(value, 4).some(error => /базовых/.test(error)));
+});
+
+test("balanced dealing is optional in v1/v2, strictly boolean, and survives export", () => {
+    for (const version of [1, 2]) {
+        const value = config();
+        value.version = version;
+        if (version === 1) value.districts.unique = [];
+        delete value.starting.balanced;
+        assert.equal(setup.parseSetup(JSON.stringify(value)).starting.balanced, false);
+    }
+    const value = config();
+    value.starting.balanced = true;
+    assert.deepEqual(setup.parseSetup(setup.serializeSetup(value)), value);
+    for (const balanced of [undefined, null, 1, "false", {}])
+        assert.throws(() => setup.normalizeStarting({balanced}), /логическое значение/);
 });
