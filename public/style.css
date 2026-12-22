@@ -448,6 +448,34 @@ h1, h2, h3 {
     display: block;
 }
 
+.spectators-section .cit-demo-round {
+    display: inline-block;
+    margin-right: 4px;
+    padding: 6px 10px;
+    background: rgba(51, 32, 19, 0.9);
+    color: #fff3ce;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.spectators-section .cit-demo-info {
+    margin: 0 4px 0 0;
+    padding: 6px 10px;
+    border: 1px solid #c8ad7c;
+    border-radius: 0 0 5px 5px;
+    background: #483624;
+    color: #fff3ce;
+    font: bold 13px/18px sans-serif;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.spectators-section .cit-demo-info:hover,
+.spectators-section .cit-demo-info[aria-pressed="true"] {
+    background: #70491f;
+}
+
 .spectators {
     display: inline-block;
     padding: 6px;
@@ -1998,6 +2026,52 @@ button.inactive {
 .district-pile-counts .material-icons { font-size: 18px; }
 .district-pile-counts strong { font-size: 16px; font-variant-numeric: tabular-nums; }
 .district-pile-tooltip p { margin: 8px 0 0; font-size: 13px; }
+.cit-demo-controls { display: flex; flex: none; flex-direction: column; align-items: center; gap: 5px; }
+.cit-demo-controls .district-pile-counts { align-self: center; margin: 0; }
+.cit-demo-controls .cit-demo-pause {
+    display: flex; align-items: center; justify-content: center; gap: 1px;
+    width: 90px; min-height: 28px; margin: 0; padding: 4px 2px;
+    font-size: 11px; font-weight: bold; color: #f9eed8; background: #483624;
+    border: 1px solid #c8ad7c; border-radius: 5px; cursor: pointer;
+}
+.cit-demo-pause .material-icons { font-size: 16px; }
+.cit-demo-controls .cit-demo-pause:hover { background: #654a30; }
+.cit-demo-discard {
+    box-sizing: border-box; width: 90px; padding: 5px 3px; border-radius: 5px;
+    text-align: center; color: #362815; background: #fff6dded; font-size: 10px; line-height: 1.25;
+}
+.cit-demo-discard strong { display: block; margin-top: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.character-container > .cit-demo-role {
+    position: absolute; inset: auto 10px 12px; z-index: 1; pointer-events: none;
+    padding: 5px 2px; text-align: center; font-size: 14px; line-height: 1.2; font-weight: bold;
+    color: #fff3ce; background: #302417f2; border: 1px solid #d8b87d; border-radius: 4px;
+}
+.player-slot:has(.cit-demo-hand) { height: auto; min-height: 282px; }
+.cit-demo-hand {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 3px 10px;
+    margin: 5px 8px 2px 0; padding: 6px 7px; border-radius: 4px;
+    font-size: 13px; font-weight: normal; line-height: 1.35; color: #302518;
+    background: #fff8e4cf; text-align: left;
+}
+.cit-demo-hand > span { display: inline-flex; align-items: center; gap: 6px; }
+.cit-demo-hand i {
+    flex: none; width: 9px; height: 9px; transform: rotate(45deg);
+    background: linear-gradient(135deg, #fff9, transparent 55%, #0003), rgb(var(--shaman-tint, 169, 169, 169));
+    box-shadow: inset 0 0 0 1px #0004; border-radius: 2px;
+}
+@media (min-width: 751px) {
+    .game .character-section.characters-count-9:has(.cit-demo-discard) {
+        --role-width: min(71px, calc((100dvh - 232px) * .0917));
+    }
+    .game .character-section.characters-count-9:has(.cit-demo-discard + .cit-demo-discard) {
+        --role-width: min(71px, calc((100dvh - 280px) * .0917));
+    }
+}
+@media (max-width: 750px) {
+    .game:has(.cit-demo-controls) { padding-top: 182px; }
+    .game:has(.cit-demo-discard + .cit-demo-discard) { padding-top: 230px; }
+    .character-section:has(.cit-demo-controls) { flex-direction: row; align-items: center; }
+}
 .setup-view-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 8px 0 14px; }
 .setup-view-stacks {
     display: flex;

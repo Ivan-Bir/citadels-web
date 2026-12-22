@@ -50,6 +50,41 @@ function previewClient({width = 1200, ownHand = false} = {}) {
     return {game, node, event, window, document, timers, hold() {for (const callback of [...timers]) callback();}};
 }
 
+test("the real blackmail token follows dev visibility, private knowledge and public reveal", () => {
+    const {game} = gameClient({blackmailed: ["4_2", "6_2"], demoView: {trueBlackmailed: "6_2"}});
+    assert.equal(game.isTrueBlackmail("6_2"), true);
+    assert.equal(game.isTrueBlackmail("4_2"), false);
+    game.state.demoView = null;
+    assert.equal(game.isTrueBlackmail("6_2"), false);
+    game.state.player.trueBlackmailed = "6_2";
+    assert.equal(game.isTrueBlackmail("6_2"), true);
+    game.state.blackmailed = [];
+    assert.equal(game.isTrueBlackmail("6_2"), false);
+    game.state.trueBlackmailed = "6_2";
+    assert.equal(game.isTrueBlackmail("6_2"), true);
+});
+
+test("demo viewer keeps the round's original discard distinct from the unpicked role", () => {
+    const {game, handlers} = gameClient({}, true);
+    const roles = ["1_1", "2_1", "3_1", "4_1", "5_1", "6_1", "7_1", "8_1", "9_3"];
+    const state = {phase: 1, roundNumber: 3, currentPlayer: 7, characterInGame: roles,
+        playerSlots: roles.slice(0, 8).map((_, i) => "bot-" + i),
+        playerCharacter: roles.slice(0, 8).map((_, i) => i === 7 ? [] : [0])};
+    handlers.state({...state, demoView: {hiddenDiscard: "7_1"}});
+    handlers.state({...state, demoView: {hiddenDiscard: null}});
+    assert.equal(game.state.demoView.hiddenDiscard, "7_1");
+    assert.equal(game.state.demoView.unusedRole, undefined);
+    const picked = roles.filter(id => id !== "4_1");
+    handlers.state({...state, phase: 2, playerCharacter: picked.map((role, i) => [i ? 0 : role]),
+        demoView: {hiddenDiscard: null, roles: picked.map(role => [role])}});
+    assert.equal(game.state.demoView.hiddenDiscard, "7_1");
+    assert.equal(game.state.demoView.unusedRole, "4_1");
+    handlers.state({...state, roundNumber: 4, demoView: {hiddenDiscard: null}});
+    assert.ok(!game.state.demoView.hiddenDiscard && !game.state.demoView.unusedRole);
+    handlers.state(state);
+    assert.equal(game.state.demoView, null);
+});
+
 test("leaving a seat clears its private hand before either spectator update can render", () => {
     for (const publicFirst of [true, false]) {
         const {game, handlers} = gameClient({

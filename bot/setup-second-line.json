@@ -1,0 +1,106 @@
+{
+  "format": "citadels-setup",
+  "version": 2,
+  "districts": {
+    "basic": {
+      "manor": 5,
+      "castle": 5,
+      "palace": 3,
+      "tavern": 0,
+      "market": 3,
+      "trading_post": 2,
+      "docks": 3,
+      "harbor": 3,
+      "town_hall": 2,
+      "temple": 0,
+      "church": 3,
+      "monastery": 3,
+      "cathedral": 2,
+      "watchtower": 3,
+      "prison": 3,
+      "barracks": 3,
+      "fortress": 2,
+      "stone_bridge": 1,
+      "seminary": 2,
+      "sloboda": 1,
+      "exchange": 1,
+      "papal_residence": 1,
+      "citadel": 2
+    },
+    "unique": {
+      "haunted_quarter": 1,
+      "keep": 1,
+      "framework": 1,
+      "observatory": 1,
+      "poor_house": 1,
+      "monument": 1,
+      "basilica": 1,
+      "museum": 1,
+      "quarry": 1,
+      "well_of_wishes": 1,
+      "factory": 1,
+      "capitol": 1,
+      "necropolis": 1,
+      "imperial_treasury": 1,
+      "forgery": 1,
+      "laboratory": 1,
+      "school_of_magic": 1,
+      "dragon_gate": 1,
+      "great_wall": 1,
+      "library": 1,
+      "gold_mine": 1,
+      "catacombs": 1,
+      "architects_workshop": 1,
+      "mirror_hall": 1,
+      "divination_tower": 1,
+      "artisans_court": 1,
+      "judicial_chamber": 1,
+      "flea_market": 1
+    }
+  },
+  "characters": [
+    "1_2",
+    "2_2",
+    "3_2",
+    "4_2",
+    "5_2",
+    "6_2",
+    "7_2",
+    "8_2",
+    "9_2"
+  ],
+  "timer": {
+    "enabled": false,
+    "preset": "normal",
+    "characterDurationMs": 70000,
+    "mainDurationMs": 60000,
+    "responseDurationMs": 18000
+  },
+  "starting": {
+    "handSize": 4,
+    "minUnique": 1,
+    "gold": 2,
+    "exactUnique": true,
+    "balanced": false,
+    "firstCrownReduction": {
+      "cards": 0,
+      "gold": 0
+    }
+  },
+  "rules": {
+    "citySize": null,
+    "bonuses": {
+      "firstCity": 4,
+      "otherCities": 2,
+      "allColors": 3
+    },
+    "preventRepeatedRandomDiscard": true,
+    "duplicateLimit": 0,
+    "diplomatCompleteCity": false,
+    "magistrateOverLimit": false,
+    "banditShareOnMagicianExchange": false
+  },
+  "metadata": {
+    "presetId": null
+  }
+}

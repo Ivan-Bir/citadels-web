@@ -534,6 +534,7 @@ class PlayerSlot extends React.Component {
             portraits = data.finishingRound || data,
             ownRoles = data.finishingRound ? (data.finishingRound.viewerSlot === slot && data.finishingRound.ownRoles) : data.player?.character,
             character = player === data.userId && ownRoles ? ownRoles : portraits.playerCharacter[slot],
+            demoRoles = !data.finishingRound && data.demoView?.roles?.[slot],
             magicianAction = data.player && data.player.action === 'magician-action' && data.phase === 2,
             theaterAction = data.player && data.player.action === 'theater-action' && data.phase === 1.5 && data.playerChosen === null,
             wizardAction = data.player && data.player.action === 'wizard-player-action' && data.phase === 2,
@@ -612,6 +613,9 @@ class PlayerSlot extends React.Component {
                             <div className={cs("character-container", {"payout-previous-role": id >= (character?.length || 0)})}
                                  data-character={card || undefined} key={card || "hidden-" + id}>
                                 <Card card={card || "0_1"} type="character" game={game} portrait/>
+                                {card === 0 && demoRoles?.[id] && <span className="cit-demo-role">
+                                    {demoRoles[id][0]} · {CitadelsSetup.characterNames[demoRoles[id]]}
+                                </span>}
                                 {card === "1_2" && portraits.witchedstate === 1 && <OriginalCharacterToken card={card}/>}
                                 <PayoutLayer>
                                     {income && income.character === card && <PayoutAmount key={"income-" + income.turnId} income={income} order={game.payouts.get("incomeEffect")?.order}/>}
@@ -691,6 +695,7 @@ class PlayerSlot extends React.Component {
                     {score != null ?
                         <div className="score-block">
                             <div className="score"><span>Очки: {score}</span><CityScoreHelp data={data} slot={slot}/></div>
+                            {data.demoView && <DemoHand view={data.demoView} slot={slot}/>}
                         </div>
                         : null}
                 </div>
@@ -741,6 +746,23 @@ class SetupHelp extends React.Component {
     }
 }
 
+function DemoHand({view, slot}) {
+    const group = (label, cards) => cards && <div className="cit-demo-hand">
+        <strong>{label} · {cards.length}</strong>
+        {cards.map((id, index) => {
+            const district = CitadelsSetup.districts[id];
+            return <span key={index}>
+                <i className={"shaman-kind-" + district.type} aria-hidden="true"/>
+                {district.name}
+            </span>;
+        })}
+    </div>;
+    return <React.Fragment>
+        {group("Рука", view.hands[slot])}
+        {group("Сброс при выборе", view.choiceDiscards?.[slot])}
+    </React.Fragment>;
+}
+
 class CityScoreHelp extends SetupHelp {
     render() {
         const {data, slot} = this.props;
@@ -765,6 +787,7 @@ class CityScoreHelp extends SetupHelp {
                         <span>Число кварталов: <strong>{details.citySize}/{cityLimit}</strong></span>
                     </div>
                     <div className="city-score-nominal">Номинальная стоимость построек: <strong>{details.nominal}</strong></div>
+                    {data.demoView && <DemoHand view={data.demoView} slot={slot}/>}
                     <div className="city-score-bonuses">
                         <div className="city-score-bonuses-title">Бонусы{details.bonuses.length ? "" : ": нет"}</div>
                         {cityBonuses.map(bonus => <div className="city-score-row" key={bonus.id}>
@@ -2068,11 +2091,28 @@ class Game extends React.Component {
             const nextState = Object.assign({}, this.state, {
                 userId: this.userId,
                 userSlot: state.playerSlots.indexOf(this.userId),
+                demoView: null,
+                canToggleDemoView: false,
+                demoPaused: undefined,
                 serverReceivedAt: Date.now(),
                 sound: null
             }, state);
             if (nextState.userSlot !== this.state.userSlot || nextState.userSlot < 0)
                 nextState.player = null;
+            if (state.demoView && nextState.userSlot < 0 &&
+                state.characterInGame.length === Object.keys(state.playerCharacter).length + 1) {
+                const view = {...state.demoView};
+                // An already-running demo may only send the initial discard until pick eight.
+                if (!view.hiddenDiscard && state.roundNumber === this.state.roundNumber)
+                    view.hiddenDiscard = this.state.demoView?.hiddenDiscard;
+                if (state.phase > 1) {
+                    const picked = Object.entries(state.playerCharacter).flatMap(([slot, roles]) =>
+                        roles.map((role, i) => role || view.roles[slot]?.[i]));
+                    const unused = state.characterInGame.filter(role => !picked.includes(role));
+                    if (unused.length === 1) view.unusedRole = unused[0];
+                }
+                nextState.demoView = view;
+            }
             delete nextState.districtIncome;
             delete nextState.resourceGain;
             delete nextState.abilityGain;
@@ -2870,6 +2910,12 @@ class Game extends React.Component {
         }
     }
 
+    isTrueBlackmail(card) {
+        const {blackmailed, player, demoView, trueBlackmailed} = this.state;
+        return trueBlackmailed === card || (blackmailed.includes(card) &&
+            (player?.trueBlackmailed === card || demoView?.trueBlackmailed === card));
+    }
+
     handleBlackmailedResponse(res) {
         this.socket.emit('blackmailed-response', res)
     }
@@ -3374,6 +3420,7 @@ class Game extends React.Component {
         else if (this.state.inited) {
             const
                 gameEndReason = CitadelsSetup.getGameEndReason(data),
+                showDemoControls = isHost && data.phase > 0 && data.canToggleDemoView,
                 activeSlots = Object.keys(data.playerCharacter),
                 slots = (!data.teamsLocked
                     ? (data.phase === 0 ? data.playerSlots
@@ -3434,9 +3481,10 @@ class Game extends React.Component {
                                         robbed = card === data.robbed,
                                         assassined = card === data.assassined,
                                         witched = card === data.witched,
-                                        trueBlackmailed = data.trueBlackmailed === card || (data.player && data.player.trueBlackmailed === card && data.blackmailed.includes(card)),
+                                        trueBlackmailed = this.isTrueBlackmail(card),
                                         trueMagistrated = data.trueMagistrated === card || (data.player && data.player.trueMagistrated === card && data.magistrated.includes(card));
-                                    return <div key={card} data-role-token={card} className={cs("token-slot", {
+                                    return <div key={card} data-role-token={card}
+                                        title={trueBlackmailed ? "Настоящий шантаж" : undefined} className={cs("token-slot", {
                                         discard: ~data.characterFace.indexOf(card),
                                     })}>
                                         <div className={cs("status", {
@@ -3492,7 +3540,23 @@ class Game extends React.Component {
                                     </div>;
                                 })}
                             </div>
-                            <DistrictPileCounters data={data}/>
+                            {isHost && data.phase > 0 && typeof data.demoPaused === "boolean" ?
+                                <div className="cit-demo-controls">
+                                    <DistrictPileCounters data={data}/>
+                                    <button type="button" className="cit-demo-pause"
+                                            onClick={() => this.socket.emit("demo-pause", !data.demoPaused)}>
+                                        <i className="material-icons" aria-hidden="true">{data.demoPaused ? "play_arrow" : "pause"}</i>
+                                        {data.demoPaused ? "Продолжить" : "Пауза"}
+                                    </button>
+                                    {data.demoView?.hiddenDiscard && <div className="cit-demo-discard">
+                                        <span>Закрытый сброс</span>
+                                        <strong>{CitadelsSetup.characterNames[data.demoView.hiddenDiscard]}</strong>
+                                    </div>}
+                                    {data.demoView?.unusedRole && <div className="cit-demo-discard">
+                                        <span>Не выбран</span>
+                                        <strong>{CitadelsSetup.characterNames[data.demoView.unusedRole]}</strong>
+                                    </div>}
+                                </div> : <DistrictPileCounters data={data}/>}
                         </div>
                         : null}
                     <div className="players-section">
@@ -3717,8 +3781,15 @@ class Game extends React.Component {
                     </div>
                     <ShortRules data={data}/>
                     <div className={"spectators-section"
-                    + ((data.spectators.length > 0 || !data.teamsLocked) ? " active" : "")
+                    + ((showDemoControls || data.spectators.length > 0 || !data.teamsLocked) ? " active" : "")
                     }>
+                        {(showDemoControls || data.demoView) && data.phase > 0 && data.roundNumber > 0 ?
+                            <span className="cit-demo-round">Раунд {data.roundNumber}</span> : null}
+                        {showDemoControls && <button type="button" className="cit-demo-info"
+                            aria-pressed={!!data.demoView}
+                            onClick={() => this.socket.emit("demo-info", !data.demoView)}>
+                            {data.demoView ? "Скрыть dev info" : "Показать dev info"}
+                        </button>}
                         <Spectators game={this} data={data} handleSpectatorsClick={() => this.handleSpectatorsClick()}/>
                     </div>
                     {data.showCreateGamePanel && isHost && data.phase === 0 ?
