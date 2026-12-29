@@ -3,6 +3,7 @@ import api from "../public/setup.js";
 import {maskHistory} from "../room-privacy.js";
 import {createObserver} from "./client.mjs";
 import {draftDiscards, observeDuel, observeTurn, rememberShaman} from "./observations.mjs";
+import {hiddenOffers, resolveOffer} from "./private-choice.mjs";
 import {actionDelay} from "./timing.mjs";
 
 // Only game facts belong in a task. The host may be a spectator and the
@@ -26,6 +27,24 @@ function board(data, alias) {
     return result;
 }
 
+// An inspection belongs to the bot alone. A worker gets its own cards,
+// ordinary draft/deck choices and no live or remembered human offer.
+// Apply this boundary before caching any frames for a host handoff
+const playerFields = ["hand", "action", "character", "chooseSource", "artistAction", "banditDraft",
+    "conspiratorTargets", "moneylenderPoints", "puppeteerGuesses", "shamanForbiddenKind",
+    "trueBlackmailed", "trueMagistrated"];
+
+function workerView(view, room) {
+    const own = view.player;
+    const player = Object.fromEntries(playerFields.filter(k => k in own).map(k => [k, own[k]]));
+    const privateOffer = room.phase === 3 && hiddenOffers.has(own.action);
+    if (room.phase === 1 || !privateOffer && own.action !== "spy-cards" &&
+        ["districtDeck", "districtPeek"].includes(own.chooseSource)) player.choose = own.choose;
+    const knownHands = Object.fromEntries(Object.entries(view.knownHands)
+        .filter(([slot]) => room.botIds.includes(room.playerSlots[slot])));
+    return {...view, player, knownHands, privateOffer, mirrorCopies: [...view.mirrorCopies]};
+}
+
 function validArgument(value) {
     return value === null || Number.isSafeInteger(value) || typeof value === "boolean" ||
         (typeof value === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value)) ||
@@ -35,10 +54,10 @@ function validArgument(value) {
 // Keep previous-round observations and just this round's draft inputs.
 // A replacement worker can rebuild trees locally, including Maps and
 // non-enumerable branches. No client-provided memory is ever accepted
-function record(seat, {id, view}, move) {
+function record(seat, {id, view, observation}, move) {
     const {room, player, slot} = view;
     observeTurn(api, seat.turn, view);
-    rememberShaman(seat.turn, view, move);
+    rememberShaman(seat.turn, observation, move);
     if (room.phase !== 1 && room.phase !== 1.5) return;
     const choice = room.phase === 1 ? player.choose[move.args[0]] : move.args[0];
     seat.frames.push({view, choice});
@@ -91,9 +110,9 @@ export function createBotTable({room, state, send, dispatch, allowed}) {
         const host = room.hostId;
         if (!room.phase || !room.onlinePlayers.has(host)) return;
         const seat = seats.get(room.playerSlots[room.currentPlayer]);
-        const view = seat?.observer.observation();
-        if (!view) return;
-        view.mirrorCopies = [...view.mirrorCopies];
+        const observation = seat?.observer.observation();
+        if (!observation) return;
+        const view = workerView(observation, room);
         if (seat.round !== room.roundNumber) {
             seat.round = room.roundNumber;
             seat.previous = seat.facts;
@@ -101,7 +120,7 @@ export function createBotTable({room, state, send, dispatch, allowed}) {
             seat.key = null;
         }
         const id = randomUUID();
-        task = {host, id, seat, view, startedAt: Date.now()};
+        task = {host, id, seat, view, observation, startedAt: Date.now()};
         // A page may disappear between computing a reply and sending it
         timer = setTimeout(() => {
             if (task?.id !== id) return;
@@ -177,11 +196,13 @@ export function createBotTable({room, state, send, dispatch, allowed}) {
         answer(user, id, event, args) {
             const job = task;
             if (!current(job) || user !== job.host || id !== job.id || job.answered ||
-                typeof event !== "string" || !allowed(event) || !Array.isArray(args) ||
-                args.length > 16 || !args.every(validArgument)) return;
+                typeof event !== "string" || !Array.isArray(args) || args.length > 16 || !args.every(validArgument)) return;
+            const move = job.view.privateOffer
+                ? event === "rate-offer" && resolveOffer(api, job.observation, args)
+                : {event, args};
+            if (!move || !allowed(move.event)) return;
             job.answered = true;
             clearTimeout(timer);
-            const move = {event, args};
             const delay = actionDelay({...job.view, move}, {startedAt: job.startedAt});
             timer = setTimeout(() => apply(job, move), delay);
             timer.unref();

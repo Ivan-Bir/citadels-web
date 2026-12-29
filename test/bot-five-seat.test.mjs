@@ -99,7 +99,7 @@ test("the Seer can secure her budget before judging cards she must return", () =
     const v = observation(1, [
         "map_room barracks prison manor", "trading_post monastery poor_house tavern palace",
         "trading_post monastery cathedral watchtower castle", "manor church market laboratory",
-        "harbor school_of_magic watchtower prison money_changers"
+        "harbor school_of_magic watchtower prison philharmonic"
     ], [2, 3, 3, 2, 2], [3, 2, 2, 3, 1], [16, 15, 15, 13, 19]);
     v.setup.characters = ["1_2", "2_2", "3_3", "4_1", "5_4", "6_1", "7_3", "8_1", "9_3"];
     Object.assign(v.room, {characterInGame: v.setup.characters, characterFace: ["7_3", "8_1"], tax: 2,

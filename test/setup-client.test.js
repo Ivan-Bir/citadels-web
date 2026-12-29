@@ -223,6 +223,28 @@ test("setup viewer falls back to occupied seats without a recorded party roster"
     }
 });
 
+test("a fresh editor preselects the special districts without applying a preset or changing other defaults", () => {
+    const Panel = loadClass("CreateGamePanel", "renderStartingSettings");
+    const unique = {
+        haunted_quarter: 1, keep: 1, framework: 1, arsenal: 1, observatory: 1, poor_house: 1,
+        basilica: 1, museum: 1, well_of_wishes: 1, factory: 1, capitol: 1, necropolis: 1,
+        forgery: 1, laboratory: 1, school_of_magic: 1, den_of_thieves: 1, dragon_gate: 1,
+        great_wall: 1, library: 1, gold_mine: 1, catacombs: 1, architects_workshop: 1,
+        winery: 1, mirror_hall: 1, divination_tower: 1, artisans_court: 1, judicial_chamber: 1,
+        flea_market: 1, masons_guild: 1, philharmonic: 1
+    };
+    for (let players = 2; players <= 8; players++) {
+        const playerSlots = Array.from({length: players}, (_, i) => i ? "player" + i : "host");
+        const panel = new Panel({data: {phase: 0, userId: "host", hostId: "host", playerSlots}});
+        const expected = setup.getDefaultSetup(players);
+        expected.districts.unique = unique;
+        expected.metadata.presetId = null;
+        const initial = structuredClone(panel.getSetup());
+        assert.deepEqual(initial, expected);
+        assert.deepEqual(setup.getStartErrors(initial, players), []);
+    }
+});
+
 test("host edits persist locally across remounts without sending any socket messages", () => {
     const data = new Map();
     let writes = 0;
@@ -240,12 +262,14 @@ test("host edits persist locally across remounts without sending any socket mess
     };
     const panel = new Panel(props);
     panel.componentDidMount();
+    panel.handleClickDistrict("museum");
     panel.handleSetupNumberChange("starting", "gold", "7");
     panel.componentDidUpdate();
     assert.equal(writes, 2);
     panel.componentWillUnmount();
     const restored = new Panel(props);
     restored.componentDidMount();
+    assert.equal(restored.isDistrictSelected("museum"), false);
     assert.equal(restored.state.starting.gold, 7);
     assert.equal(writes, 2, "Opening the editor should not rewrite an unchanged draft");
     restored.handleSetupNumberChange("starting", "gold", "");
@@ -254,6 +278,7 @@ test("host edits persist locally across remounts without sending any socket mess
     assert.equal(new Panel(props).state.starting.gold, 7);
 
     const otherRoom = new Panel({...props, game: {...props.game, roomId: "other"}});
+    assert.equal(otherRoom.isDistrictSelected("museum"), true);
     assert.equal(otherRoom.state.starting.gold, 2);
     props.data.hostId = "other";
     restored.handleSetupNumberChange("starting", "gold", "19");

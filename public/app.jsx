@@ -24,7 +24,26 @@ function specialDistrictsByCost(districts) {
         ? districts.basic.stone_bridge > 0 : districts.unique[id] > 0) : ids);
 }
 
-const cardImageVersions = {"1_4": 3, architects_workshop: 2, masons_guild: 2, poor_house: 4, catacombs: 3, divination_tower: 3, money_changers: 3};
+function getInitialEditorSetup(players) {
+    const setup = CitadelsSetup.getDefaultSetup(players);
+    setup.districts.unique = CitadelsSetup.normalizeUniqueDistricts([
+        "haunted_quarter", "keep", "framework", "arsenal", "observatory", "poor_house",
+        "basilica", "museum", "well_of_wishes", "factory", "capitol", "necropolis",
+        "forgery", "laboratory", "school_of_magic", "den_of_thieves", "dragon_gate",
+        "great_wall", "library", "gold_mine", "catacombs", "architects_workshop",
+        "winery", "mirror_hall", "divination_tower", "artisans_court", "judicial_chamber",
+        "flea_market", "masons_guild", "philharmonic"
+    ]);
+    setup.metadata.presetId = null;
+    return setup;
+}
+
+const cardImageVersions = {
+    "1_4": 3, architects_workshop: 3, catacombs: 3, citadel: 2, conspirators_house: 3,
+    divination_tower: 3, exchange: 2, flea_market: 2, haunted_quarter: 2, masons_guild: 2,
+    mirror_hall: 2, papal_residence: 2, philharmonic: 3, poor_house: 4, seminary: 2,
+    sloboda: 2, stone_bridge: 2
+};
 const resourceSettings = [
     ["resourceGold", "Монет при получении ресурса"],
     ["resourceCards", "Карт на выбор при получении ресурса"]
@@ -847,7 +866,7 @@ class CreateGamePanel extends React.Component {
         const draft = props.data.phase === 0 && props.data.userId === props.data.hostId
             ? this.draftStore.read(props.game && props.game.roomId) : null;
         const saved = draft ? draft.setup
-            : CitadelsSetup.getDefaultSetup(props.data.playerSlots.filter(slot => slot !== null).length);
+            : getInitialEditorSetup(props.data.playerSlots.filter(slot => slot !== null).length);
         this.state = {
             backgroundId: props.data.phase === 0 && props.data.userId === props.data.hostId
                 ? this.backgroundStore.read(props.game && props.game.roomId) : "standard",
@@ -2083,12 +2102,14 @@ class Game extends React.Component {
         this.historyKey = "citadels:history:v1:" + encodeURIComponent(this.userId);
         if (localStorage[this.historyKey] === "true") this.setState({historyEnabled: true});
         this.initSounds();
+        if (window.CitadelsSlotRemoval) this.slotRemoval = new window.CitadelsSlotRemoval();
         if (typeof Image !== "undefined") {
             this.mirrorArt = new Image();
             this.mirrorArt.src = "/citadels/cards/mirror_hall.jpg";
         }
         this.socket.on("game-setup", (gameSetup) => {
             this.cityAnimations?.clear();
+            this.slotRemoval?.clear();
             this.lastCityRevision = null;
             this.clearMirrorAnimations();
             this.seenMirrorBuilds.clear();
@@ -2195,7 +2216,9 @@ class Game extends React.Component {
                     witched: this.state.witched, witchedstate: this.state.witchedstate, puppeteerMarks: this.state.puppeteerMarks
                 };
             }
+            const playRemoval = this.slotRemoval?.prepare(this.state, nextState);
             this.setState(nextState, () => {
+                playRemoval?.();
                 if (cityCue && !(soundAtImpact && playCityAction)) this.playSound(cityCue);
                 let revealPlayback;
                 for (const cue of roleCues) {
@@ -2232,6 +2255,7 @@ class Game extends React.Component {
         window.socket.on("disconnect", (event) => {
             this.botHost?.stop();
             this.cityAnimations?.clear();
+            this.slotRemoval?.clear();
             this.clearPayouts();
             this.clearMirrorAnimations();
             this.setState({
@@ -2381,6 +2405,7 @@ class Game extends React.Component {
     componentWillUnmount() {
         this.botHost?.stop();
         this.cityAnimations?.clear();
+        this.slotRemoval?.clear();
         this.clearPayouts();
         this.clearMirrorAnimations();
         this.handleBodyRelease();
@@ -3312,6 +3337,7 @@ class Game extends React.Component {
             this.zoomed.classList.remove("zoomed");
             this.zoomed = null;
         } else if (node) {
+            if (node.closest(".player-slot")) this.slotRemoval?.clear();
             const startedAt = Number(node.dataset.mirrorStart);
             const zoom = node.querySelector(".card-item-zoomed");
             if (startedAt && zoom)

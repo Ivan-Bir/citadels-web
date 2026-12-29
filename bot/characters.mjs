@@ -65,10 +65,30 @@ export function characterProfile(role) {
     };
 }
 
-export function income(ctx, role, city = ctx.me.city) {
+// Use only a publicly revealed recipient, including a possessed Bandit
+export function banditRecipient(room) {
+    const bandit = room.witched === "2_4" ? "1_2" : "2_4";
+    const actor = room.roleHistory?.[bandit]?.actorSlot;
+    if (actor != null) return actor;
+    const seat = Object.keys(room.playerCharacter ?? {}).find(slot => room.playerCharacter[slot]?.includes(bandit));
+    return seat == null ? undefined : Number(seat);
+}
+
+// Each payment is split separately. A marked second role can belong
+// to the Bandit herself, in which case nothing leaves the seat
+export function retained(ctx, amount) {
+    const slot = ctx.me?.slot ?? ctx.slot;
+    if (slot == null || ctx.room.banditShareSlot !== slot || amount < 2) return amount;
+    return amount - ctx.api.banditShare(amount, banditRecipient(ctx.room) !== slot);
+}
+
+export function grossIncome(ctx, role, city = ctx.me.city) {
     if (["cards", "points"].includes(incomeKind(ctx, role, city))) return 0;
-    const amount = ctx.api.getCharacterIncome(city, role);
-    return ctx.room.banditShareSlot === ctx.me.slot ? Math.ceil(amount / 2) : amount;
+    return ctx.api.getCharacterIncome(city, role);
+}
+
+export function income(ctx, role, city = ctx.me.city) {
+    return retained(ctx, grossIncome(ctx, role, city));
 }
 
 export function unused(ctx, role) {

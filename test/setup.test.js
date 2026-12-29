@@ -126,6 +126,19 @@ test("version two exports special counts and upgrades a version-one list", () =>
     assert.equal(JSON.parse(setup.serializeSetup(pack)).version, 2);
 });
 
+test("legacy Philharmonic IDs import once and export under the current name", () => {
+    for (const [version, unique, count] of [[1, ["money_changers"], 1], [2, {money_changers: 3}, 3]]) {
+        const pack = {...config(), version, districts: {basic: {}, unique}};
+        const imported = setup.parseSetup(JSON.stringify(pack));
+        assert.deepEqual(imported.districts.unique, {philharmonic: count});
+        assert.deepEqual(JSON.parse(setup.serializeSetup(pack)).districts.unique, {philharmonic: count});
+        assert.deepEqual(utils.createDeck(4, unique, {}).map(card => card.type), Array(count).fill("philharmonic"));
+    }
+    assert.throws(() => setup.normalizeUniqueDistricts(["money_changers", "philharmonic"]));
+    assert.throws(() => setup.normalizeUniqueDistricts({money_changers: 1, philharmonic: 1}));
+    assert.throws(() => setup.normalizeUniqueDistricts({money_changers: -1}));
+});
+
 test("special copies obey the per-name city limit and only two early Monuments can count twice", () => {
     const pack = config(2);
     pack.districts = {basic: {}, unique: {monument: 3, catacombs: 20, secret_vault: 20}};

@@ -29,7 +29,7 @@ function turn({role = "7_1", hand = "", city = "", other = "", gold = 0, income 
     const rank = Number(role[0]);
     if (tax || rank === 9) setup.characters.push("9_3");
     setup.characters[rank - 1] = role;
-    Object.assign(setup.districts.unique, {catacombs: 2, masons_guild: 2, money_changers: 1, poor_house: 2});
+    Object.assign(setup.districts.unique, {catacombs: 2, masons_guild: 2, philharmonic: 1, poor_house: 2});
     game.userEvent("host", "start-game", [setup.characters, setup.districts.unique, null, support.timer,
         setup.districts.basic, {rules: setup.rules, starting: setup.starting}]);
     const {room, state} = game;
@@ -66,7 +66,7 @@ function turn({role = "7_1", hand = "", city = "", other = "", gold = 0, income 
 test("early builds prefer a useful Fountain, then Poor House, then Catacombs over the Philharmonic", () => {
     for (const round of [1, 3]) {
         for (const [gold, first, second] of [[5, "masons_guild", "poor_house"],
-            [4, "poor_house", "catacombs"], [6, "catacombs", "money_changers"]]) {
+            [4, "poor_house", "catacombs"], [6, "catacombs", "philharmonic"]]) {
             for (const hand of [first + " " + second, second + " " + first]) {
                 const {act, room} = turn({role: "1_1", gold, hand, arrange(r) { r.roundNumber = round; }});
                 act("build");
@@ -78,7 +78,7 @@ test("early builds prefer a useful Fountain, then Poor House, then Catacombs ove
 
 test("the Philharmonic has more value when established income can refill a short hand", () => {
     const {ctx} = turn({city: "castle palace manor"});
-    const card = support.district("money_changers");
+    const card = support.district("philharmonic");
     const city = [...ctx.me.city, card];
     assert.equal(production(ctx, [card], card, 4), 0);
     assert.ok(production(ctx, city, card, 0) > production(ctx, city, card, 4));
@@ -260,7 +260,7 @@ test("a Fountain makes a marginally more expensive card affordable on the follow
 });
 
 test("Philharmonic income can leave exactly the price of a finish and draw the surplus for Map Room", () => {
-    const {act, room} = turn({role: "5_4", income: true, city: "money_changers map_room temple monastery manor market",
+    const {act, room} = turn({role: "5_4", income: true, city: "philharmonic map_room temple monastery manor market",
         hand: "church", gold: 0, ender: 1, arrange(r, s) {
             s.districtDeck.unshift(...cards("palace palace"));
         }});
@@ -273,7 +273,7 @@ test("Philharmonic income can leave exactly the price of a finish and draw the s
 });
 
 test("the King draws a card while keeping enough gold to build the Palace in midgame", () => {
-    const {room, act} = turn({role: "4_1", city: "money_changers castle manor",
+    const {room, act} = turn({role: "4_1", city: "philharmonic castle manor",
         hand: "palace", income: true, gold: 4, arrange(r, s) { s.districtDeck.unshift(...cards("temple")); }});
     assert.deepEqual(act("mixed-income").args, [1, 28]);
     act("build");
@@ -284,7 +284,7 @@ test("the King draws a card while keeping enough gold to build the Palace in mid
 test("the Warlord compares the Map Room with destroying a district against every remaining rival", () => {
     for (const attack of [true, false]) {
         const {act, room} = turn({role: "8_1", action: "warlord-action", limit: 0, ender: 1, income: true,
-            city: "money_changers watchtower prison map_room palace castle",
+            city: "philharmonic watchtower prison map_room palace castle",
             other: attack ? "castle temple church market tavern trading_post monastery" :
                 "castle manor church market tavern palace monastery",
             arrange(r, s) {
@@ -302,7 +302,7 @@ test("the Warlord compares the Map Room with destroying a district against every
 
 test("each part of a split is rounded separately when sharing with the Bandit", () => {
     const {act, room} = turn({role: "5_4", income: true, ender: 1,
-        city: "money_changers map_room temple monastery manor market", hand: "church",
+        city: "philharmonic map_room temple monastery manor market", hand: "church",
         arrange(r, s) {
             r.banditShareSlot = 0;
             s.banditRecipient = 2;
@@ -318,7 +318,7 @@ test("each part of a split is rounded separately when sharing with the Bandit", 
 
 test("a newly built Philharmonic converts card income to Treasury gold on the same turn", () => {
     for (const [role, city] of [["4_3", "manor castle palace"], ["5_3", "temple church monastery"]]) {
-        const {act, room} = turn({role, city: city + " imperial_treasury", hand: "money_changers",
+        const {act, room} = turn({role, city: city + " imperial_treasury", hand: "philharmonic",
             gold: 6, income: true, ender: 1});
         act("build");
         assert.deepEqual(act("mixed-income").args, [0, 28]);
@@ -329,7 +329,7 @@ test("a newly built Philharmonic converts card income to Treasury gold on the sa
 
 test("an empty deck and discard cannot provide Map Room points or Forge draws", () => {
     const {act, room} = turn({role: "5_4", income: true, ender: 1,
-        city: "money_changers temple monastery map_room forgery", hand: "church",
+        city: "philharmonic temple monastery map_room forgery", hand: "church",
         arrange(r, s) {
             s.districtDeck.length = s.districtDiscard.length = 0;
             r.districtDeckCount = r.districtDiscardCount = 0;
@@ -341,7 +341,7 @@ test("an empty deck and discard cannot provide Map Room points or Forge draws", 
 });
 
 test("the Moneylender can fund a winning finish instead of taking points", () => {
-    const {room, act} = turn({role: "6_4", income: true, city: "money_changers market tavern temple manor barracks",
+    const {room, act} = turn({role: "6_4", income: true, city: "philharmonic market tavern temple manor barracks",
         hand: "castle", gold: 2});
     assert.deepEqual(act("mixed-income").args, [0, 28]);
     assert.equal(room.playerGold[0], 4);
@@ -351,7 +351,7 @@ test("the Moneylender can fund a winning finish instead of taking points", () =>
 
 test("a known finish funded by both income and the gold resource beats a speculative draw", () => {
     const {room, act, state} = turn({role: "6_4", income: true,
-        city: "money_changers market tavern temple manor barracks", hand: "palace", gold: 2,
+        city: "philharmonic market tavern temple manor barracks", hand: "palace", gold: 2,
         arrange(r) { r.tookResource = false; }});
     assert.deepEqual(act("take-resources").args, ["coins"]);
     assert.deepEqual(act("mixed-income").args, [0, 28]);
@@ -362,7 +362,7 @@ test("a known finish funded by both income and the gold resource beats a specula
 
 test("the Moneylender builds Market first to earn three points and win the tie", () => {
     const {room, act} = turn({role: "6_4", income: true, ender: 1,
-        city: "money_changers tavern trading_post church monastery", gold: 2, hand: "market castle",
+        city: "philharmonic tavern trading_post church monastery", gold: 2, hand: "market castle",
         other: "castle temple church market tavern trading_post monastery"});
     assert.deepEqual(act("build").args, [0]);
     act("take-income");
@@ -374,7 +374,7 @@ test("the Moneylender builds Market first to earn three points and win the tie",
 
 test("two gold for the Forge beat two points when Map Room scores all three drawn cards", () => {
     const {room, act} = turn({role: "6_4", income: true, ender: 1, limit: 0,
-        city: "money_changers forgery map_room market tavern",
+        city: "philharmonic forgery map_room market tavern",
         other: "castle palace manor church temple market tavern",
         arrange(r, s) { s.districtDeck.unshift(...cards("castle manor market")); }});
     assert.deepEqual(act("mixed-income").args, [0, 28]);
@@ -388,7 +388,7 @@ test("two gold for the Forge beat two points when Map Room scores all three draw
 test("bankable points, a Treasury and Map Rooms change the best income split", () => {
     for (const [extra, event, count] of [["", "take-income"], [" imperial_treasury", "mixed-income", 0],
         [" map_room map_room", "mixed-income", 2]]) {
-        const {act} = turn({role: "6_4", city: "money_changers market tavern" + extra,
+        const {act} = turn({role: "6_4", city: "philharmonic market tavern" + extra,
             gold: 1, income: true, ender: 1, limit: 0});
         const move = act(event);
         if (count != null) assert.deepEqual(move.args, [count, 28]);
@@ -396,9 +396,9 @@ test("bankable points, a Treasury and Map Rooms change the best income split", (
 });
 
 test("a second Hall does not multiply flexibility and a spent relief reserve has no production", () => {
-    const {ctx} = turn({city: "money_changers palace castle market"});
+    const {ctx} = turn({city: "philharmonic palace castle market"});
     assert.ok(philharmonicValue(ctx, ctx.me.city) > 0);
-    assert.equal(philharmonicValue(ctx, ctx.me.city.concat(cards("money_changers"))), 0);
+    assert.equal(philharmonicValue(ctx, ctx.me.city.concat(cards("philharmonic"))), 0);
     const output = n => production(ctx, ctx.me.city, {...support.district("poor_house"), poorHouseGold: n}, 1);
     assert.equal(output(0), 0);
     assert.ok(output(1) < output(2) && output(2) < output(4));

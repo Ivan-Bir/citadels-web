@@ -129,24 +129,25 @@ export function nextFinish(ctx, rival, card, balance = rival?.gold) {
 
 // Only the Wizard sees this offer. Try each actual card as an extra build
 // in the normal planner. The server grants the real flag on transfer
-export function wizardCard(ctx) {
+export function wizardCard(ctx, catalog) {
     const {api, player, room, neighbors} = ctx;
     const rival = ctx.rivals.find(p => p.slot === room.targetSlot);
     const pending = rival && !room.buildingBan && room.playerCharacter[rival.slot].includes(0);
     // Denying a district matters only to the extent that the victim
     // cannot replace it with another affordable card from this hand
-    const threats = player.choose.map(card => pending ? rivalCard(ctx, rival, card) : nextFinish(ctx, rival, card));
+    const offered = catalog ?? player.choose;
+    const threats = offered.map(card => pending ? rivalCard(ctx, rival, card) : nextFinish(ctx, rival, card));
     const fallback = ctx.me.ready && !ctx.final && !pending && rival?.ready ?
         Math.max(0, ...player.hand.map(card => nextFinish(ctx, ctx.me, card))) : null;
-    const choices = player.choose.map((card, index) => {
+    const choices = offered.map((card, index) => {
         let next = ctx;
-        if (neighbors.includes(rival) && !ctx.final) {
+        if (!catalog && neighbors.includes(rival) && !ctx.final) {
             const known = player.choose.filter((_, i) => i !== index).map(c => c.type);
             const seats = neighbors.map(p => p === rival ? {...p, known} : p);
             next = {...ctx, expectedColors: knownCompetition(api, ctx.setup, seats)};
         }
         const build = wizardBuild(next, card);
-        const replacement = Math.max(0, ...threats.filter((_, i) => i !== index));
+        const replacement = catalog ? 0 : Math.max(0, ...threats.filter((_, i) => i !== index));
         const denial = Math.max(0, threats[index] - replacement) *
             (rival?.ready || ctx.final ? 1 : 1 / ctx.rivals.length);
         // A duplicate is legal during the theft only. When the budget
@@ -160,6 +161,11 @@ export function wizardCard(ctx) {
         const keep = duplicate ? 0 : keepValue(next, card) * (stranded ? ctx.incomeWeight : 1) + backup;
         return {index, builds: !!build, wins: !!build?.wins, keep, denial, value: (build?.priority ?? keep) + denial};
     });
+    if (catalog) return [
+        choices.map(o => o.value - o.denial),
+        choices.map(o => Number(o.wins) * 2 + Number(!rival?.ready && !ctx.final && o.builds)),
+        choices.map(o => o.denial)
+    ];
     return choices.sort((a, b) => b.wins - a.wins ||
         (!rival?.ready && !ctx.final ? b.builds - a.builds : 0) ||
         b.value - a.value || b.keep - a.keep || b.denial - a.denial || b.index - a.index)[0];

@@ -106,7 +106,7 @@ export function liquidity(api, setup, me, rivals, hand, r) {
             "forgery",
             "observatory",
             "flea_market",
-            "money_changers",
+            "philharmonic",
         ].map((t) => +!!city.some((c) => c.type === t)),
         ...["3_1", "3_2", "1_1", "1_3", "2_2", "2_3", "6_4", "7_1", "8_1", "8_2", "8_3", "9_3"].map((id) =>
             Number(setup.characters.includes(id))

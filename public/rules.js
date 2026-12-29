@@ -22,6 +22,11 @@
         }
     }
 
+    function isResourceChoice(player) {
+        return !["magistrate-open", "wizard-card-action", "scholar-response", "spy-cards",
+            "district-peek", "shaman-card", "shaman-return", "shaman-keep"].includes(player.action);
+    }
+
     function install(hostId, random, {
         publish = ignore, sendGameSetup = ignore, sendSlot = ignore, sendStateSlot = ignore,
         updateState = ignore, onStart = ignore, onEnd = ignore, onWin = ignore,
@@ -332,6 +337,7 @@
                 finishTurn(slot, true, true);
             },
             startGame = (setup, backgroundId) => {
+                delete state.scoreRulesVersion;
                 state.playersCount = room.playerSlots.filter((user) => user !== null).length;
                 if (state.playersCount > 1) {
                     room.timerSettings = normalizeTimerSettings(setup.timer);
@@ -570,6 +576,7 @@
                     case 5:
                     case 3:
                         state.players[room.currentPlayer].action = 'discard';
+                        state.players[room.currentPlayer].choose = state.characterDeck;
                         startCharacterTimer(room.currentPlayer);
                         update();
                         sendStateSlot(room.currentPlayer);
@@ -849,7 +856,7 @@
                     for (const slot of Object.keys(state.players)) {
                         for (const card of room.playerDistricts[slot]) {
                             if (card.type !== "winery") continue;
-                            card.wineAge = (card.wineAge || 0) + 1;
+                            card.wineAge = setupConfig.nextWineAge(card);
                             if (card.wineAge === 5) {
                                 // Round bonuses can only be associated with a publicly revealed turn.
                                 const role = room.playerCharacter[slot].filter(Boolean).sort().pop();
@@ -921,6 +928,8 @@
                     room.playerCharacter[slot] = [];
                 });
                 room.gameEndReason = reason;
+                // Version 1 has gold-producing Catacombs, no scoring bonus
+                if (reason === "completed") state.scoreRulesVersion = 1;
                 room.winnerPlayers = reason === "completed" ? getWinners() : [];
                 room.winnerPlayer = room.winnerPlayers[0] ?? null;
                 room.winnerPlayers.forEach(slot => {
@@ -936,8 +945,8 @@
                 update();
                 updateState();
             },
-            banditShare = (slot, amount) => room.banditShareSlot === slot && state.banditRecipient != null
-                && state.banditRecipient !== slot ? Math.floor(amount / 2) : 0,
+            banditShare = (slot, amount) => setupConfig.banditShare(amount, room.banditShareSlot === slot &&
+                state.banditRecipient != null && state.banditRecipient !== slot),
             recordBanditGain = (gold, cards) => {
                 if (!gold && !cards) return;
                 recordAction("loot", {gold, cards}, "2_4", state.banditRecipient);
@@ -992,7 +1001,11 @@
                 countPoints(bandit);
                 sendStateSlot(bandit);
             },
-            discardCards = cards => utils.discardDistrictCards(state, cards),
+            discardCards = cards => {
+                // An exchange can draw the same card again before the next update
+                if (this.shamanGift && cards.includes(this.shamanGift.card)) this.shamanGift = null;
+                utils.discardDistrictCards(state, cards);
+            },
             drawCards = count => utils.drawDistrictCards(state, count, random),
             drawIntoHand = (slot, count) => gainCards(slot, drawCards(count)),
             closeDistrictPeek = (slot) => {
@@ -1549,8 +1562,6 @@
                         delete card.exposition;
                     }
                     delete card.buildDiscount;
-                    delete card.poorHouseGold;
-                    delete card.decoration;
                 }
                 discardCards(cards);
             },
@@ -1606,7 +1617,6 @@
                 const wasCrowned = room.king === slot;
                 if (wasCrowned) room.king = getNextPlayer(slot);
                 const player = state.players[slot];
-                for (const card of player.hand) delete card.wizard;
                 discardCards(player.hand);
                 discardCityCards(room.playerDistricts[slot]);
                 for (const [role, owner] of Object.entries(state.characterRoles))
@@ -1711,7 +1721,7 @@
             "take-card": (slot, cardInd) => {
                 if (room.phase === 3 && slot === room.currentPlayer
                     && Number.isInteger(cardInd) && cardInd >= 0 && state.players[slot].choose?.[cardInd]
-                    && !['magistrate-open', 'wizard-card-action', 'scholar-response', 'spy-cards', 'district-peek', 'shaman-card', 'shaman-return', 'shaman-keep'].includes(state.players[slot].action)) {
+                    && isResourceChoice(state.players[slot])) {
                     const cardsKept = gainCards(slot, state.players[slot].choose.splice(cardInd, 1));
                     discardCards(state.players[slot].choose);
                     state.players[slot].chooseSource = null;
@@ -2632,7 +2642,7 @@
         };
         this.updateConspiracies = updateConspiracies;
         this.updateBuildingBans = updateBuildingBans;
-        this.refreshScoreDetails = savedDetails => {
+        this.refreshScoreDetails = (savedDetails, hasBonusRules = false) => {
             const finished = !!room.gameEndReason;
             const oldMonumentResult = finished && Object.values(room.playerDistricts).some(city =>
                 Array.isArray(city) && city.some(card => card.type === "monument" && card.cost === 4));
@@ -2647,7 +2657,19 @@
                     : undefined;
                 const recordedTotal = finished ? room.playerScore[slot] : undefined;
                 countPoints(Number(slot), finished, historicSize);
-                if (Number.isFinite(recordedTotal)) room.playerScore[slot] = recordedTotal;
+                if (!Number.isFinite(recordedTotal)) continue;
+                room.playerScore[slot] = recordedTotal;
+                // Recover the old two points per Catacombs only if this
+                // exactly accounts for the saved result with known bonuses
+                if (room.gameEndReason === "completed" && hasBonusRules && state.scoreRulesVersion == null) {
+                    const details = room.playerScoreDetails[slot];
+                    const points = 2 * countDistricts(slot, "catacombs");
+                    if (points && recordedTotal === details.total + points &&
+                        !city.some(card => card.type === "catacombs" && card.catacombsGold != null)) {
+                        details.bonuses.push({id: "catacombs", label: setupConfig.districts.catacombs.name, points});
+                        details.total = recordedTotal;
+                    }
+                }
             }
         };
         this.clearTurnTimer = clearTurnTimer;
@@ -2674,5 +2696,5 @@
         return game;
     }
 
-    return {install, createSimulation, JSONSet};
+    return {install, createSimulation, JSONSet, isResourceChoice};
 }));

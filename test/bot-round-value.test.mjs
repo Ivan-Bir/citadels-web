@@ -245,7 +245,7 @@ test("the Diplomat tries the Market before an exchange when the Shaman disabled 
 
 test("the Alchemist still searches for a card when a later Collector has not drawn yet", () => {
     const {game, view, player, room, setup} = position();
-    Object.assign(setup.districts.unique, {catacombs: 2, money_changers: 1});
+    Object.assign(setup.districts.unique, {catacombs: 2, philharmonic: 1});
     Object.assign(room, {phase: 2, roundNumber: 9, turnId: 35, ender: 1, currentCharacter: "6_2",
         buildDistricts: 1, tookResource: false, incomeAction: false, playerGold: {0: 4, 1: 1},
         playerCharacter: {0: [0, "6_2"], 1: ["1_2", "4_1"]}, playerHand: {0: 2, 1: 0},
@@ -284,11 +284,11 @@ test("before anyone finishes, the Magician keeps the Palace for a later Marshal 
     const {game, view, player, room, setup} = position();
     setup.characters = ["1_1", "2_3", "3_1", "4_1", "5_4", "6_1", "7_1", "8_3"];
     Object.assign(setup.districts.basic, {tavern: 5, market: 4, trading_post: 3});
-    Object.assign(setup.districts.unique, {gold_mine: 1, money_changers: 1});
+    Object.assign(setup.districts.unique, {gold_mine: 1, philharmonic: 1});
     Object.assign(room, {phase: 2, roundNumber: 5, turnId: 16, ender: null, currentCharacter: "3_1",
         characterInGame: setup.characters, buildDistricts: 1, tookResource: false, incomeAction: false,
         playerGold: {0: 2, 1: 1}, playerCharacter: {0: [0, "3_1"], 1: [0, 0]}, playerHand: {0: 2, 1: 1},
-        playerDistricts: {0: cards(["monastery", "money_changers", "harbor", "tavern", "barracks", "temple"]),
+        playerDistricts: {0: cards(["monastery", "philharmonic", "harbor", "tavern", "barracks", "temple"]),
             1: cards(["castle", "monastery", "fortress", "gold_mine", "palace"])}});
     Object.assign(player, {action: "magician-action", character: ["8_3", "3_1"], choose: null,
         hand: cards(["palace", "cathedral"])});
@@ -306,7 +306,7 @@ test("the Magician funds a winning Cathedral before taking the rival's five-card
     const {game, view, player, room, setup} = position();
     setup.characters = ["1_1", "2_3", "3_1", "4_1", "5_4", "6_1", "7_1", "8_3"];
     Object.assign(setup.districts.basic, {tavern: 5, market: 4, trading_post: 3});
-    Object.assign(setup.districts.unique, {catacombs: 1, money_changers: 1});
+    Object.assign(setup.districts.unique, {catacombs: 1, philharmonic: 1});
     Object.assign(room, {phase: 2, roundNumber: 5, turnId: 16, ender: null, currentCharacter: "3_1",
         characterInGame: setup.characters, assassined: "8_3", buildDistricts: 1, tookResource: false, incomeAction: false,
         playerGold: {0: 3, 1: 0}, playerCharacter: {0: [0, "3_1"], 1: ["1_1", 0]}, playerHand: {0: 4, 1: 5},
@@ -314,7 +314,7 @@ test("the Magician funds a winning Cathedral before taking the rival's five-card
             1: cards(["town_hall", "palace", "castle", "prison", "church", "fortress"])}});
     room.playerDistricts[0][2].catacombsGold = 0;
     Object.assign(player, {action: "magician-action", character: ["8_3", "3_1"], choose: null,
-        hand: cards(["money_changers", "park", "great_wall", "cathedral"])});
+        hand: cards(["philharmonic", "park", "great_wall", "cathedral"])});
     view.knownHands = {1: ["docks", "monastery", "temple", "trading_post"]};
     const decide = () => {
         game.refreshScoreDetails();

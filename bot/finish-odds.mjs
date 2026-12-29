@@ -1,4 +1,4 @@
-import {buildLimit} from "./characters.mjs";
+import {buildLimit, retained} from "./characters.mjs";
 import {districtCard, drawSample, sampleOdds} from "./draw.mjs";
 
 // Keep the payment card in hand. Only the result of construction changes.
@@ -66,12 +66,29 @@ function construction(api, view, options, target) {
     return {api, room, setup: view.setup, player, city, built, rivals, role, budget, limit, allowed, ignoreLimit, target, seen};
 }
 
+export function oneBuildAway({me, api, room}) {
+    return me.ready || me.left === 2 && api.getCityDistrictCount([...me.city, {type: "monument"}]) >= room.citySize;
+}
+
+// With a Library all retained cards are available for payment. An
+// ordinary draw and a Scholar search keep one selected card instead
+function drawBudget(api, view, options, ctx, sample) {
+    const all = options.keepAll ?? (ctx.built.has("library") && view.player.action !== "scholar-response");
+    const kept = options.kept ?? (all ? retained({...view, api}, sample.seen) : Math.min(1, sample.seen));
+    const hand = view.player.hand;
+    const spare = hand.length + kept - 1;
+    const enabled = kept > 0 && hand.some(card => (card.type === "den_of_thieves" || ctx.role === "5_3") &&
+        !classify(ctx, card, hand.length - 1).finish && classify(ctx, card, spare).finish);
+    return {spare, enabled, random: all ? kept : sample.seen};
+}
+
 // Before a finish is possible, the target is one additional city space.
 export function growthOdds(view, options) {
-    const {api, me, player} = view;
+    const {api, me} = view;
     const ctx = construction(api, view, options, api.getCityDistrictCount(me.city) + 1);
     const sample = drawSample(view, ctx.seen);
-    return sampleOdds(sample, type => classify(ctx, districtCard(api, type), player.hand.length).finish);
+    const {spare, enabled, random} = drawBudget(api, view, options ?? {}, ctx, sample);
+    return sampleOdds(sample, type => enabled || classify(ctx, districtCard(api, type), spare).finish, random);
 }
 
 // This is a legal finish, independent of score, future turns and whether
@@ -80,15 +97,16 @@ export function finishDrawOdds(api, view, options = {}) {
     const ctx = construction(api, view, options, view.room.citySize);
     const {seen, budget, player} = ctx;
     const sample = drawSample(view, seen);
+    const {spare, enabled, random} = drawBudget(api, view, options, ctx, sample);
     const outcomes = new Map();
     for (const [type, count] of Object.entries(sample.counts)) {
-        if (count) outcomes.set(type, classify(ctx, districtCard(api, type), player.hand.length));
+        if (count) outcomes.set(type, classify(ctx, districtCard(api, type), spare));
     }
-    const odds = test => sampleOdds(sample, type => test(outcomes.get(type)));
-    const {hits, chance, missChance} = odds(card => card.finish);
+    const odds = test => sampleOdds(sample, type => test(outcomes.get(type)), random);
+    const {hits, chance, missChance} = odds(card => enabled || card.finish);
     // A short draw can still succeed, but does not constitute a full pair
     // (or a full seven-card search) for the reason breakdown.
-    const all = test => seen && sample.seen === seen ? odds(card => !test(card)).missChance : 0;
+    const all = test => !enabled && seen && sample.seen === seen ? odds(card => !test(card)).missChance : 0;
     const allTooExpensive = all(card => card.expensive);
     const allDuplicates = all(card => card.duplicate);
     const allBlockedDuplicates = all(card => card.blocked);

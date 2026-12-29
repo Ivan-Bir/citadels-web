@@ -82,7 +82,7 @@ h1, h2, h3 {
     position: static;
 }
 
-.player-slot {
+.player-slot, .cit-slot-remnant {
     display: flex;
     height: 282px;
     margin: 5px;
@@ -99,7 +99,7 @@ h1, h2, h3 {
     overflow: hidden;
 }
 
-.player-slot.my-turn {
+.player-slot.my-turn, .cit-slot-remnant.my-turn {
     background: #ffc0c0cc;
 }
 
@@ -283,6 +283,11 @@ h1, h2, h3 {
     gap: 5px;
 }
 
+.citadels-profile-name:has(+ .timer-display) .cit-bot-name {
+    /* Оставляем место под ММ:СС с отступами, в том числе в старых партиях */
+    padding-right: calc(5ch + 16px);
+}
+
 .cit-bot-icon {
     width: 17px;
     height: 17px;
@@ -340,7 +345,6 @@ h1, h2, h3 {
 }
 
 .profile-head.cit-vacant-seat .timer-display,
-.profile-head:has(.cit-bot-name) .timer-display,
 .profile-head .with-slot-removal + .timer-display,
 .profile-head .citadels-profile-name:has(> .skip-empty-turn) + .timer-display { top: calc(100% + 2px); }
 
@@ -596,6 +600,24 @@ h1, h2, h3 {
     flex-wrap: wrap;
     flex-direction: row;
     justify-content: center;
+    align-content: flex-start;
+}
+
+.cit-slot-dust {
+    position: absolute;
+    pointer-events: none;
+    overflow: clip;
+    z-index: 1;
+}
+
+.cit-slot-dust > * {
+    position: absolute;
+    pointer-events: none;
+}
+
+.cit-slot-dust canvas {
+    top: 0;
+    left: 0;
 }
 
 body {
@@ -624,7 +646,7 @@ body {
 
 .background-options {
     display: flex;
-    gap: 10px;
+    gap: 6px;
     overflow-x: auto;
     padding: 4px;
     margin: 12px auto 0;
@@ -632,10 +654,9 @@ body {
 
 .background-option {
     display: flex;
-    flex-shrink: 0;
+    min-width: 80px;
     align-items: center;
-    gap: 12px;
-    padding: 8px;
+    padding: 4px;
     border: 2px solid transparent;
     border-radius: 8px;
     background: #ffffffb3;
@@ -655,7 +676,7 @@ body {
 .background-preview {
     position: relative;
     width: 112px;
-    flex-shrink: 0;
+    min-width: 0;
 }
 
 .background-preview img {

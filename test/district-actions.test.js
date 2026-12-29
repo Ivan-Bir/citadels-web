@@ -60,7 +60,8 @@ test("special construction identifies only public departing and arriving instanc
     ]) {
         const {game, messages} = fixture();
         const city = ["market", "framework", "temple"].map(district);
-        const oldSource = city[1], building = district(kind);
+        const sourceId = "district-42", building = district(kind);
+        city[1].instanceId = sourceId;
         game.room.playerDistricts[0] = city;
         hand(game, [building, district("castle")]);
         game.room.buildDistricts = 0;
@@ -73,7 +74,7 @@ test("special construction identifies only public departing and arriving instanc
         assert.equal(signals.length, 1, event);
         assert.ok(signals[0].target.has("spectator"));
         const moves = [];
-        if (sourceEffect) moves.push({instanceId: oldSource.instanceId, from: {slot: 0, index: 1}, effect: sourceEffect});
+        if (sourceEffect) moves.push({instanceId: sourceId, from: {slot: 0, index: 1}, effect: sourceEffect});
         moves.push({instanceId: building.instanceId, to: {slot: 0, index: city.length - 1}, effect: kind === "manor" ? "framework" : kind});
         assert.deepEqual(JSON.parse(JSON.stringify(signals[0].data.cityAction)), {type: "construction", moves});
         assert.equal(game.getSnapshot().room.cityAction, undefined);
@@ -83,7 +84,9 @@ test("special construction identifies only public departing and arriving instanc
 test("Arsenal snapshots both positions before removal even when the target precedes it in the same city", () => {
     for (const owner of [0, 1]) {
         const {game, messages} = fixture();
-        const chest = district("old_chest"), arsenal = district("arsenal");
+        const chest = {...district("old_chest"), instanceId: "district-20"};
+        const arsenal = {...district("arsenal"), instanceId: "district-21"};
+        const chestId = chest.instanceId, arsenalId = arsenal.instanceId;
         game.room.playerDistricts[0] = [owner === 0 ? chest : district("temple"), arsenal];
         if (owner === 1) game.room.playerDistricts[1] = [chest];
         game.userEvent("host", "arsenal-destroy", [owner, 0, 1]);
@@ -95,9 +98,10 @@ test("Arsenal snapshots both positions before removal even when the target prece
         assert.equal(cityAction.type, "arsenal");
         assert.equal(packets[0].data.rankEightAction, null);
         assert.deepEqual(cityAction.moves.map(move => [move.instanceId, move.from]), [
-            [chest.instanceId, {slot: owner, index: 0}], [arsenal.instanceId, {slot: 0, index: 1}]
+            [chestId, {slot: owner, index: 0}], [arsenalId, {slot: 0, index: 1}]
         ]);
-        assert.equal(payoutReceipts[0].sourceId, chest.instanceId);
+        assert.equal(payoutReceipts[0].sourceId, chestId);
+        assert.deepEqual(game.state.districtDiscard, [district("old_chest"), district("arsenal")]);
     }
 });
 
@@ -725,7 +729,8 @@ test('Den payment clears discounts only on cards actually discarded after a succ
 
 test('Old Chest pays its owner once for a successful Warlord destruction and updates Imperial Treasury', () => {
     const {game, messages} = fixture();
-    const chest = district('old_chest');
+    const chestId = 'district-42';
+    const chest = {...district('old_chest'), instanceId: chestId};
     const treasury = district('imperial_treasury');
     game.room.playerDistricts[1] = [chest, treasury];
     game.state.players[0].action = 'warlord-action';
@@ -743,7 +748,7 @@ test('Old Chest pays its owner once for a successful Warlord destruction and upd
     assert.deepEqual(game.state.districtDiscard, [chest]);
     assert.equal(game.room.playerScore[1], treasury.cost + 23);
     assert.deepEqual(districtReceipts(messages), [{slot: 1, character: null, district: "old_chest",
-        sourceId: chest.instanceId, removedIndex: 0, gold: 3, cards: 0}]);
+        sourceId: chestId, removedIndex: 0, gold: 3, cards: 0}]);
 });
 
 test('Old Chest pays its new owner when an Arsenal destroys it after a Marshal seizure', () => {

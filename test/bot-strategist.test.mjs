@@ -163,7 +163,7 @@ test("a late builder with an empty hand should not get a free replay", () => {
 });
 
 test("a split income can be collected in gold to reach the reserve", () => {
-    const {act, room} = turn({gold: 4, cities: ["", "castle", "", "prison barracks money_changers", ""]});
+    const {act, room} = turn({gold: 4, cities: ["", "castle", "", "prison barracks philharmonic", ""]});
     assert.deepEqual(act("mixed-income"), [0, 20]);
     assert.deepEqual(act("strategist-return").slice(0, 2), [1, 0]);
     assert.equal(room.playerGold[3], 6);

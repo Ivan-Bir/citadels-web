@@ -3,7 +3,7 @@ const sources = {
     gold_mine: 1.7, laboratory: 1.5, school_of_magic: 1.6, forgery: 1.25, library: 1.35,
     factory: 1.1, observatory: 0.7, flea_market: 0.6, divination_tower: 0.5,
     poor_house: 1.2, artisans_court: 0.75, park: 1.1, architects_workshop: 0.5,
-    catacombs: 1.5, masons_guild: 1.5, money_changers: 1
+    catacombs: 1.5, masons_guild: 1.5, philharmonic: 1
 };
 
 export function isResourceDistrict(type) {
@@ -54,7 +54,7 @@ export function fountainSavings(ctx, city, hand) {
 
 // Price flexible income only where it gives this city a real choice
 export function philharmonicValue({api, setup}, city) {
-    if (api.countDistricts(city, "money_changers") !== 1) return 0;
+    if (api.countDistricts(city, "philharmonic") !== 1) return 0;
     let value = 0;
     for (const role of setup.characters) {
         if (!api.hasColorIncome(role) || role === "4_4" || role === "5_2") continue;
@@ -77,7 +77,7 @@ export function production(ctx, city, card, remaining) {
         return sources.poor_house * (1 - used * used);
     }
     if (card.type === "catacombs") return sources.catacombs * api.getCatacombsGold(card) / api.catacombsCapacity;
-    if (card.type === "money_changers") {
+    if (card.type === "philharmonic") {
         const flexibility = philharmonicValue(ctx, city);
         // A short hand makes converting established income to draws useful
         const short = remaining < Math.max(0, (ctx.room?.citySize ?? 7) - api.getCityDistrictCount(city));

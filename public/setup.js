@@ -113,9 +113,9 @@
         old_chest: {name: "Старый сундук", type: 9, cost: 1, quantity: 1,
             description: "При разрушении этого квартала его владелец получает 3 золотых.",
             image: "/citadels/cards/old_chest.jpg", fullCardImage: true},
-        money_changers: {name: "Филармония", type: 9, cost: 6, quantity: 1,
+        philharmonic: {name: "Филармония", type: 9, cost: 6, quantity: 1,
             description: "Вы можете получать доход за кварталы своего цвета золотом и картами в любом сочетании",
-            image: "/citadels/cards/money_changers.jpg", fullCardImage: true}
+            image: "/citadels/cards/philharmonic.jpg", fullCardImage: true}
     };
 
     const FORMAT = "citadels-setup";
@@ -126,11 +126,15 @@
     // Presentation preferences stay outside the importable/exportable game setup.
     const backgrounds = Object.freeze({
         standard: {name: "Стандартный", image: "/citadels/bg.jpg", thumbnail: "/citadels/backgrounds/standard-thumb.webp"},
-        waterfalls: {name: "Город водопадов", image: "/citadels/backgrounds/waterfalls.webp", thumbnail: "/citadels/backgrounds/waterfalls-thumb.webp"},
         royal: {name: "Королевская гавань", image: "/citadels/backgrounds/royal.webp", thumbnail: "/citadels/backgrounds/royal-thumb.webp"},
         waterfront: {name: "Ночной порт", image: "/citadels/backgrounds/waterfront.webp", thumbnail: "/citadels/backgrounds/waterfront-thumb.webp"},
         waterfall_ring: {name: "Кольцо водопадов", image: "/citadels/backgrounds/waterfall-ring.webp", thumbnail: "/citadels/backgrounds/waterfall-ring-thumb.webp"},
-        island: {name: "Островной замок", image: "/citadels/backgrounds/island.webp", thumbnail: "/citadels/backgrounds/island-thumb.webp"}
+        island: {name: "Островной замок", image: "/citadels/backgrounds/island.webp", thumbnail: "/citadels/backgrounds/island-thumb.webp"},
+        northwatch: {name: "Северный дозор", image: "/citadels/backgrounds/northwatch.webp", thumbnail: "/citadels/backgrounds/northwatch-thumb.webp"},
+        camelot: {name: "Ярмарка в Камелоте", image: "/citadels/backgrounds/camelot.webp", thumbnail: "/citadels/backgrounds/camelot-thumb.webp"},
+        gdansk: {name: "Огни Гданьска", image: "/citadels/backgrounds/gdansk.webp", thumbnail: "/citadels/backgrounds/gdansk-thumb.webp"},
+        grand_square: {name: "Ратушная площадь", image: "/citadels/backgrounds/grand-square.webp", thumbnail: "/citadels/backgrounds/grand-square-thumb.webp"},
+        castle_gate: {name: "Ворота крепости", image: "/citadels/backgrounds/castle-gate.webp", thumbnail: "/citadels/backgrounds/castle-gate-thumb.webp"}
     });
     function normalizeBackgroundId(value) {
         return typeof value === "string" && own(backgrounds, value) ? value : "standard";
@@ -222,14 +226,24 @@
         return result;
     }
 
+    const legacyPhilharmonicId = "money_changers";
+    function normalizeDistrictId(id) {
+        return id === legacyPhilharmonicId ? "philharmonic" : id;
+    }
+
     function normalizeUniqueDistricts(value, players) {
         // Version-one packs, built-in presets and older start-game clients use one ID per name.
         if (Array.isArray(value)) {
-            if (Array.from(value).some(id => typeof id !== "string" || !uniqueIds.includes(id)))
+            value = Array.from(value, normalizeDistrictId);
+            if (value.some(id => typeof id !== "string" || !uniqueIds.includes(id)))
                 throw new Error("Особые кварталы: неизвестная карта или неверный список.");
             if (new Set(value).size !== value.length)
                 throw new Error("Особые кварталы не должны повторяться в списке.");
             value = Object.fromEntries(value.map(id => [id, 1]));
+        } else if (isObject(value) && own(value, legacyPhilharmonicId)) {
+            if (own(value, "philharmonic")) throw new Error("Филармония указана дважды");
+            const {[legacyPhilharmonicId]: count, ...others} = value;
+            value = {...others, philharmonic: count};
         }
         const counts = normalizeDistrictCounts(value, uniqueIds, "Особые кварталы", false);
         if (players !== undefined) {
@@ -424,13 +438,13 @@
         const kinds = groups.map(group => group.type).concat(9);
         if (unique > (countsByType[9] || 0)) return null;
         const includeSpecials = !starting.exactUnique && countsByType[9] > 0;
-        const availableColors = kinds.filter(kind => countsByType[kind] && (kind !== 9 || includeSpecials)).length;
         const source = players + kinds.length, sink = source + 1;
         const residual = Array.from({length: sink + 1}, () => Array(sink + 1).fill(0));
         kinds.forEach((kind, i) => {
             residual[players + i][sink] = (countsByType[kind] || 0) - (kind === 9 ? unique : 0);
         });
         const neighbors = residual.map(row => reorder(Array.from(row.keys())));
+
         let missing = cards - unique;
         for (let seat = 0; seat < players; seat++) {
             const handSize = starting.handSize - (seat === firstCrownIndex ? starting.firstCrownReduction.cards : 0);
@@ -438,46 +452,50 @@
             const total = includeSpecials ? handSize : remaining;
             const limit = Math.ceil(total / (includeSpecials ? 5 : 4));
             if (includeSpecials && starting.minUnique > limit) return null;
-            const minimum = Math.floor(total / Math.max(availableColors, includeSpecials ? 5 : 4));
             residual[source][seat] = remaining;
             for (const color of neighbors[seat]) {
                 if (color < players || color >= source) continue;
                 const kind = kinds[color - players];
                 const guaranteed = kind === 9 ? starting.minUnique : 0;
-                const capacity = kind === 9 && !includeSpecials ? 0 : limit - guaranteed;
-                // Reserve an equal share before extras, leaving room for guaranteed specials
-                const share = Math.min(minimum, Math.floor((countsByType[kind] || 0) / players));
-                const reserved = Math.min(residual[source][seat], capacity, Math.max(0, share - guaranteed));
-                residual[seat][color] = capacity - reserved;
-                residual[color][seat] = reserved;
-                residual[color][sink] -= reserved;
-                residual[source][seat] -= reserved;
-                missing -= reserved;
+                residual[seat][color] = kind === 9 && !includeSpecials ? 0 : limit - guaranteed;
             }
         }
-        // Reverse edges allow moving an earlier allocation when a later seat needs
-        // a scarce color. Validation uses stable order; the deal shuffles each node's choices.
+
+        // Minimize same-color pairs across hands. Adding the nth card of a
+        // color creates n-1 pairs. Reassigning one must undo that cost, so a
+        // scarce first copy is never traded for an avoidable repeat
+        function pairCost(from, to) {
+            if (from === source || to === sink) return 0;
+            const reverse = from >= players;
+            const color = reverse ? from : to;
+            const seat = reverse ? to : from;
+            const count = residual[color][seat] + (kinds[color - players] === 9 ? starting.minUnique : 0);
+            return reverse ? 1 - count : count;
+        }
+        // Each path sends one card, then marginal costs change. Revisit
+        // improved distances because reverse edges can have negative cost
         while (missing > 0) {
             const parent = Array(sink + 1).fill(-1);
+            const distance = Array(sink + 1).fill(Infinity);
             const queue = [source];
-            parent[source] = source;
-            for (let head = 0; head < queue.length && parent[sink] < 0; head++) {
+            distance[source] = 0;
+            for (let head = 0; head < queue.length; head++) {
                 const from = queue[head];
                 for (const to of neighbors[from]) {
-                    if (parent[to] !== -1 || residual[from][to] <= 0) continue;
+                    if (to === source || residual[from][to] <= 0) continue;
+                    const candidate = distance[from] + pairCost(from, to);
+                    if (candidate >= distance[to]) continue;
+                    distance[to] = candidate;
                     parent[to] = from;
-                    queue.push(to);
+                    if (to !== sink) queue.push(to);
                 }
             }
             if (parent[sink] < 0) return null;
-            let amount = missing;
-            for (let to = sink; to !== source; to = parent[to])
-                amount = Math.min(amount, residual[parent[to]][to]);
             for (let to = sink; to !== source; to = parent[to]) {
-                residual[parent[to]][to] -= amount;
-                residual[to][parent[to]] += amount;
+                residual[parent[to]][to]--;
+                residual[to][parent[to]]++;
             }
-            missing -= amount;
+            missing--;
         }
         return Array.from({length: players}, (_, seat) => Object.fromEntries(kinds.map((kind, i) =>
             [kind, residual[players + i][seat] + (kind === 9 ? starting.minUnique : 0)])));
@@ -616,13 +634,24 @@
     }
     function canSplitIncome(city, character) {
         return character === "4_4" || character === "5_2"
-            || (hasColorIncome(character) && city.some(card => card.type === "money_changers"));
+            || (hasColorIncome(character) && city.some(card => card.type === "philharmonic"));
+    }
+    function banditShare(amount, shared) {
+        return shared ? Math.floor(amount / 2) : 0;
+    }
+    function nextWineAge(card) {
+        return (card.wineAge || 0) + 1;
+    }
+    function endRoundCity(city) {
+        if (!city.some(card => card.type === "winery")) return city;
+        return city.map(card => card.type === "winery" ? {...card, wineAge: nextWineAge(card)} : card);
     }
     function getResourceGold(city, rules) {
         return (rules?.resourceGold ?? resourceDefaults.resourceGold) + countDistricts(city, "gold_mine");
     }
     function getResourceCardCount(city, rules) {
-        return (rules?.resourceCards ?? resourceDefaults.resourceCards) + countDistricts(city, "observatory");
+        return Math.min(Number.MAX_SAFE_INTEGER, (rules?.resourceCards ?? resourceDefaults.resourceCards) +
+            countDistricts(city, "observatory"));
     }
     function getGreatWallCount(city) {
         return countDistricts(city, "great_wall");
@@ -961,13 +990,14 @@
         FORMAT, VERSION, MAX_COPIES, MAX_FILE_SIZE, getRankEightProtection, canBanditMark, canShowSlotRemoval, getSlotRemovalBlock,
         backgrounds, normalizeBackgroundId, createBackgroundStore,
         districts, basicIds, uniqueIds, groups, timerPresets, timerLimits,
-        getDefaultBasicCounts, normalizeBasicCounts, normalizeUniqueDistricts, getDistrictPlayerErrors,
+        getDefaultBasicCounts, normalizeBasicCounts, normalizeDistrictId, normalizeUniqueDistricts, getDistrictPlayerErrors,
         normalizeCharacters, getCharacterPlayerErrors, characterRequirements, characterVariants, characterNames,
         normalizeTimerSettings, normalizeStarting, normalizeRules, normalizeSetup,
         getStartingResources, getStartingRequirements, getBalancedStartingPlan, balancedDealError, createDraftStore,
         calculateDistrictScore, calculateDistrictScoreDetails, getPlayerScoreDetails, getGameEndReason,
         poorHouseCapacity, getPoorHouseGold, getPoorHouseIncome, catacombsCapacity, getCatacombsGold,
         getDistrictType, countDistricts, getCityDistrictCount, getBuildCost, getCharacterBuildRestriction, hasUnlimitedColorBuild,
+        banditShare, nextWineAge, endRoundCity,
         hasColorIncome, getDistrictIncome, getColorIncome, getCharacterIncome, canSplitIncome, getResourceGold, getResourceCardCount, getGreatWallCount, canAddDistrict,
         getKeepProtection, getStrategistTarget, getRestorationReason,
         parseSetup, serializeSetup, getDefaultSetup, getDeckSummary, getCitySize, getStartErrors, getCreatorErrors

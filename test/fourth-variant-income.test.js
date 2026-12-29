@@ -40,7 +40,7 @@ test('Philharmonic Hall lets each colour split the full income once, without add
         ['6_1', 'exchange', 2, 1], ['6_3', 'exchange', 3, 0], ['6_4', 'exchange', 2, 1],
         ['8_1', 'citadel', 0, 3], ['8_2', 'citadel', 2, 1], ['8_3', 'citadel', 1, 2], ['8_4', 'citadel', 3, 0]
     ]) {
-        const game = enterTurn(role, ['money_changers', source, 'school_of_magic', 'money_changers']);
+        const game = enterTurn(role, ['philharmonic', source, 'school_of_magic', 'philharmonic']);
         const {room} = game;
         const gold = room.playerGold[1], hand = room.playerHand[1];
         for (const invalid of [-1, 0.5, '1', cards + coins + 1])
@@ -60,7 +60,7 @@ test('Philharmonic Hall lets each colour split the full income once, without add
 
 test('Abbot and Vizier have the same income choices with or without the Philharmonic Hall', () => {
     for (const [role, source] of [['5_2', 'papal_residence'], ['4_4', 'sloboda']]) {
-        for (const city of [[source], [source, 'money_changers']]) {
+        for (const city of [[source], [source, 'philharmonic']]) {
             for (const cards of [0, 1, 2]) {
                 const game = enterTurn(role, city);
                 const {room} = game;
@@ -75,7 +75,7 @@ test('Abbot and Vizier have the same income choices with or without the Philharm
 });
 
 test('Moneylender may still take points instead of splitting trade income', () => {
-    const game = enterTurn('6_4', ['money_changers', 'exchange']);
+    const game = enterTurn('6_4', ['philharmonic', 'exchange']);
     const hand = game.room.playerHand[1];
     event(game, 1, 'take-income', game.room.turnId);
     event(game, 1, 'mixed-income', 1, game.room.turnId);
@@ -86,9 +86,9 @@ test('Moneylender may still take points instead of splitting trade income', () =
 
 test('only the current city enables the split, including immediately after construction', () => {
     const game = enterTurn('4_1', ['manor']);
-    game.room.playerDistricts[0] = [district('money_changers')];
+    game.room.playerDistricts[0] = [district('philharmonic')];
     game.room.playerGold[1] = 6;
-    game.state.players[1].hand = [district('money_changers')];
+    game.state.players[1].hand = [district('philharmonic')];
     game.room.playerHand[1] = 1;
     event(game, 1, 'mixed-income', 1, game.room.turnId);
     assert.equal(game.room.incomeAction, true);
@@ -101,7 +101,7 @@ test('only the current city enables the split, including immediately after const
 
 test('Philharmonic Hall grants no colour income to the Alchemist or Architect', () => {
     for (const role of ['6_2', '7_1']) {
-        const game = enterTurn(role, ['money_changers', 'market', 'school_of_magic']);
+        const game = enterTurn(role, ['philharmonic', 'market', 'school_of_magic']);
         const hand = game.room.playerHand[1];
         assert.equal(game.room.incomeAction, false);
         event(game, 1, 'mixed-income', 1, game.room.turnId);

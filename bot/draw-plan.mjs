@@ -1,7 +1,7 @@
-import {combinations, districtCard, drawSample, hitChance, unseenDistricts} from "./draw.mjs";
-import {buildLimit, possibleRoles, rivalCanAct} from "./characters.mjs";
+import {eachDrawGroup, districtCard, drawSample, hitChance, unseenDistricts} from "./draw.mjs";
+import {buildLimit, retained, possibleRoles, rivalCanAct} from "./characters.mjs";
 import {endTurnIncome, exhibitPoints, firstBuilds, plan, projectedScore} from "./plans.mjs";
-import {changedStanding, margin} from "./standings.mjs";
+import {changedStanding, margin, withBanditGain} from "./standings.mjs";
 import {capturedOutcome, pendingWarrant} from "./warrants.mjs";
 
 // Compare the chance of taking first place before the expected margin.
@@ -33,13 +33,15 @@ function activeMarket(ctx) {
 function budget(ctx) {
     const {me, room, api, setup} = ctx;
     const gold = room.tookResource ? 0 : api.getResourceGold(me.city, setup.rules);
-    return me.gold + (room.banditShareSlot === me.slot ? Math.ceil(gold / 2) : gold);
+    return me.gold + retained(ctx, gold);
 }
 
 // Use the construction planner for both the certain fallback and each
 // candidate. The draw cannot pay for a district with the forgone gold
 function outcome(ctx, hand, gold, trade, extra = 0) {
     const {room, api, me} = ctx;
+    const gross = !room.tookResource && gold > me.gold ? api.getResourceGold(me.city, ctx.setup.rules) : 0;
+    ctx = withBanditGain(ctx, gross - retained(ctx, gross));
     const trial = {...ctx, player: {...ctx.player, hand}, me: {...me, cards: hand.length, gold}};
     const deferred = room.tookResource ? 0 : Math.max(0, gold - me.gold);
     const build = plan(trial, gold, room.currentCharacter, room.buildDistricts, deferred);
@@ -48,7 +50,7 @@ function outcome(ctx, hand, gold, trade, extra = 0) {
     const balance = build?.gold ?? gold;
     const {relief, court} = endTurnIncome(ctx, city, balance);
     const cash = balance + relief + court + (build?.refund ?? 0);
-    const score = projectedScore(trial, city, remaining, cash);
+    const score = projectedScore(trial, api.endRoundCity(city), remaining, cash);
     score.total += extra * api.countDistricts(city, "map_room") + exhibitPoints(ctx, city, remaining);
     const {result, lead} = margin(ctx, {...score, gold: cash}, trade?.rival, trade?.after);
     const closing = ctx.final || score.citySize >= room.citySize;
@@ -107,31 +109,10 @@ function expectation(ctx, sample, evaluate, fallback) {
 // small groups together so one card can pay for another (e.g. the Den).
 // Bound work on large hands by pricing the best hit and extra Map Room cards
 function receive(ctx, sample, kept, gold, trade) {
-    const {counts, total, seen} = sample;
-    const types = Object.keys(counts).filter(type => counts[type]);
-    const ways = combinations(total, seen);
-    // Many physical deals collapse to the same hand of district types
-    const branches = Math.min(ways, combinations(types.length + seen - 1, seen));
-    if (!sample.uniform || seen <= 1 || seen > 6 || branches > 1800)
-        return expectation(ctx, sample, c => outcome(ctx, [...kept, c], gold, trade, seen - 1));
-    const hand = kept.slice();
     const result = weightedResult();
-    function draw(start, left, weight) {
-        if (!left) {
-            add(result, outcome(ctx, hand.slice(), gold, trade), weight / ways);
-            return;
-        }
-        for (let i = start; i < types.length; i++) {
-            const type = types[i];
-            const count = Math.min(left, counts[type]);
-            for (let n = 1; n <= count; n++) {
-                hand.push(districtCard(ctx.api, type));
-                draw(i + 1, left - n, weight * combinations(counts[type], n));
-            }
-            hand.length -= count;
-        }
-    }
-    draw(0, seen, 1);
+    const exact = eachDrawGroup(ctx.api, sample, sample.seen, (cards, weight) =>
+        add(result, outcome(ctx, [...kept, ...cards], gold, trade), weight));
+    if (!exact) return expectation(ctx, sample, c => outcome(ctx, [...kept, c], gold, trade, sample.seen - 1));
     return result;
 }
 

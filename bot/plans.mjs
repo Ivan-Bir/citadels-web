@@ -1,5 +1,6 @@
 import {canAdd, context, deckEstimate, colorProfile, competitiveColors, lastingPoints, nominalPreference, spareGoldValue} from "./position.mjs";
-import {characterRules, income, nextBlackmailRisk, nextMagicianRisk, rivalCanAct} from "./characters.mjs";
+import {compareStanding, endRoundStanding, withBanditGain} from "./standings.mjs";
+import {characterRules, retained, grossIncome, income, nextBlackmailRisk, nextMagicianRisk, rivalCanAct} from "./characters.mjs";
 import {cheapReplacement, openingAdjustment, openingValue, priorityUpgrade, weakCards} from "./opening.mjs";
 import {developmentValue, wellTargets} from "./development.mjs";
 import {fountainSavings, theaterValue} from "./production.mjs";
@@ -42,9 +43,7 @@ export function leadsOnBoard(ctx, score, gold) {
         if (!ctx.final && p.slot === ctx.threatSlot && p.cards >= 2 &&
             p.points + Math.min(6, p.gold) > score.total && p.projected >= score.total + 2)
             return false;
-        const nominal = p.city.reduce((n, card) => n + card.cost, 0);
-        return score.total > p.points || score.total === p.points &&
-            (score.nominal > nominal || score.nominal === nominal && gold >= p.gold);
+        return compareStanding({...score, gold}, endRoundStanding(ctx, p)) >= 0;
     });
 }
 
@@ -257,11 +256,17 @@ function buildSteps(ctx, root, node, role, frameworkIndex, firstIndex = framewor
             api.getCharacterBuildRestriction(role, card, player.shamanForbiddenKind)) continue;
         for (const {payment, discard, buyer, source, event, weakCount} of payments(ctx, node, index, role)) {
             if (frameworkIndex != null && event !== "framework-action") continue;
-            const nextCity = [...city, card];
+            const nextCity = [...city, card.type === "winery" && !copy.length ? {...card, wineAge: 0} : card];
             const sacrifice = source == null ? null : nextCity.splice(source, 1)[0];
             const canCollect = node.canCollect && payment <= gold - node.budgetedIncome;
             const incomeGain = canCollect ? income(ctx, role, nextCity) - income(ctx, role, city) : 0;
-            const chest = sacrifice?.type === "old_chest" ? (room.banditShareSlot === ctx.slot ? 2 : 3) : 0;
+            const payout = sacrifice?.type === "old_chest" ? 3 : 0;
+            const chest = retained(ctx, payout);
+            // Freeze color income only when a build needs the coins up front
+            const gross = node.canCollect && room.banditShareSlot === ctx.me.slot
+                ? grossIncome(ctx, role, canCollect ? nextCity : city) : 0;
+            const shared = gross - retained(ctx, gross);
+            const transferred = node.transferred + payout - chest + (canCollect ? 0 : shared);
             const remaining = hand.filter((_, i) => i !== index && !discard.includes(i));
             // When the remaining budget is exactly the unclaimed resource,
             // spend down first. The coins are then available for later builds.
@@ -269,18 +274,23 @@ function buildSteps(ctx, root, node, role, frameworkIndex, firstIndex = framewor
             const spendFirst = taxable && !chest && gold - payment === node.deferredCoins;
             const tax = taxable && !spendFirst ? 1 : 0;
             const coins = gold + chest - payment - tax;
-            const refund = node.refund + (rules.refund ? payment : 0);
+            // The Alchemist receives one payment for the entire turn
+            const paid = node.paid + (rules.refund ? payment : 0);
+            const refund = retained(ctx, paid);
             const ends = api.getCityDistrictCount(nextCity) >= room.citySize;
             const closing = ctx.final || ends;
             // Relief is paid before the refund and cannot fund another build
-            const pendingGold = canCollect ? Math.max(0, income(ctx, role, nextCity) - node.budgetedIncome) : 0;
+            const pendingGold = pendingIncome(ctx, role, nextCity, canCollect, node.budgetedIncome);
             const relief = closing && !coins && !pendingGold ? api.getPoorHouseIncome(nextCity) : 0;
-            const score = projectedScore(ctx, nextCity, remaining, coins + refund + relief);
+            const balance = coins + refund + relief + (closing ? pendingGold : 0);
+            const score = projectedScore(ctx, closing ? api.endRoundCity(nextCity) : nextCity, remaining, balance);
             // Uncollected Moneylender income scores after construction.
             // Keep it out of the published score until the actual collection
             const exhibits = exhibitPoints(ctx, nextCity, remaining);
             const points = exhibits + (closing && role === "6_4" && canCollect ? api.getColorIncome(nextCity, 6) : 0);
-            const wins = closing && leadsOnBoard(ctx, points ? {...score, total: score.total + points} : score, coins + refund + relief);
+            const banditGold = transferred + (canCollect ? shared : 0) + paid - refund;
+            const wins = closing && leadsOnBoard(withBanditGain(ctx, banditGold),
+                points ? {...score, total: score.total + points} : score, balance);
             // Relief is tested before the refund. With cash left over and
             // the payment coming back, this opening engine has no immediate
             // payout and is unlikely to help fund the next build either.
@@ -365,7 +375,7 @@ function buildSteps(ctx, root, node, role, frameworkIndex, firstIndex = framewor
                 : {event: "build", args: [index]};
             const warrant = node.warrant ?? (root.threat && !sacrifice
                 ? warrantRisk(ctx, root.threat, node, card, priority, payment, discard) : undefined);
-            const built = {city: nextCity, hand: remaining, gold: coins, refund, score, warrant, taxes: node.taxes + tax,
+            const built = {city: nextCity, hand: remaining, gold: coins, paid, refund, transferred, score, warrant, taxes: node.taxes + tax,
                 canCollect, budgetedIncome: canCollect ? node.budgetedIncome : 0, extraIncome: node.extraIncome + incomeGain,
                 spentCard: hand[index], closing, relief, sacrifice, opening: base, framePremium,
                 deferredCoins: spendFirst || coins < node.deferredCoins ? 0 : node.deferredCoins,
@@ -397,12 +407,12 @@ function buildSteps(ctx, root, node, role, frameworkIndex, firstIndex = framewor
 // first command unchanged and re-evaluate the discard on the real board.
 function laboratorySteps(ctx, root, node, role) {
     if (node.builds.at(-1) !== "laboratory" || node.hand.length < 2 || node.closing) return [];
-    const gain = ctx.room.banditShareSlot === ctx.me.slot ? 1 : 2;
+    const gain = retained(ctx, 2);
     const steps = [];
     for (const [index, card] of node.hand.entries()) {
         if (card.type === "secret_vault" || card.wizard) continue;
         const hand = node.hand.toSpliced(index, 1);
-        const funded = {...node, hand, gold: node.gold + gain, value: node.value - 0.5};
+        const funded = {...node, hand, gold: node.gold + gain, transferred: node.transferred + 2 - gain, value: node.value - 0.5};
         for (const step of buildSteps(ctx, root, funded, role)) {
             if (step.gold >= gain) continue;
             steps.push({...step, laboratoryDiscard: card.type});
@@ -459,7 +469,7 @@ export function afterRelief(api, card) {
 // Keep the real city untouched when looking ahead to a second character
 function endPosition(ctx, role, node, budget) {
     const city = node?.city ?? ctx.me.city;
-    const pending = node?.canCollect ? Math.max(0, income(ctx, role, city) - node.budgetedIncome) : 0;
+    const pending = pendingIncome(ctx, role, city, node?.canCollect, node?.budgetedIncome);
     const gold = (node?.gold ?? budget) + pending;
     const {relief, court} = role === "1_2" ? {relief: 0, court: 0} : endTurnIncome(ctx, city, gold);
     return {
@@ -618,13 +628,27 @@ function afterConfiscation(ctx, role, holder, before, built, buyer) {
         priority: before.value + (best?.priority ?? 0) - warrant.penalty - tempo};
 }
 
+// Passing and building must value the same outstanding income. A resource
+// comparison already included some or all of that income in its budget
+function pendingIncome(ctx, role, city, canCollect, budgeted) {
+    return canCollect ? Math.max(0, income(ctx, role, city) - budgeted) : 0;
+}
+
 function buildRoot(ctx, gold, role, limit, deferredCoins, budgetedIncome, incomeTaken) {
     const {city} = ctx.me;
     const {hand} = ctx.player;
-    return {city, hand, gold, limit, deferredCoins, refund: 0, taxes: 0, value: 0, builds: [],
+    const {room} = ctx;
+    const history = room.roleHistory?.[room.witchedstate === 1 && room.witched === role ? "1_2" : role];
+    const paid = role === "6_2" && room.phase >= 2 && room.currentCharacter === role &&
+        history?.round === room.roundNumber && history?.actorSlot === ctx.me.slot
+        ? (history.builds ?? []).reduce((n, b) => n + (b.refund == null ? b.paid || 0 : 0), 0) : 0;
+    const refund = retained(ctx, paid);
+    const canCollect = !incomeTaken && (room.phase === 1 || !!room.incomeAction);
+    const pending = ctx.final ? pendingIncome(ctx, role, city, canCollect, budgetedIncome) : 0;
+    return {city, hand, gold, limit, deferredCoins, paid, refund, transferred: 0, taxes: 0, value: 0, builds: [],
         threat: pendingWarrant(ctx, role),
-        canCollect: !incomeTaken && (ctx.room.phase === 1 || !!ctx.room.incomeAction), budgetedIncome, extraIncome: 0,
-        score: projectedScore(ctx, city, hand, gold)};
+        canCollect, budgetedIncome, extraIncome: 0,
+        score: projectedScore(ctx, ctx.final ? ctx.api.endRoundCity(city) : city, hand, gold + refund + pending)};
 }
 
 // A build that would lose on its own can still win together with a

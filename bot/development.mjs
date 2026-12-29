@@ -167,7 +167,7 @@ export function developmentValue(ctx, before, after, card, sacrifice) {
             // Early on, the Fountain keeps paying beyond the current hand
             // The discount on this turn is priced once for the entire plan
             if (district.type === "masons_guild" && room.roundNumber > 3) return 0;
-            const weight = ["catacombs", "money_changers"].includes(district.type) ||
+            const weight = ["catacombs", "philharmonic"].includes(district.type) ||
                 district.type === "poor_house" && district.poorHouseGold != null
                 ? Math.max(weights.futureIncome, weights.cityIncome) : weights.cityIncome;
             return weight * production(ctx, state.city, district, state.hand.length);

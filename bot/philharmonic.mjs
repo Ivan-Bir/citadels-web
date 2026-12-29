@@ -1,7 +1,8 @@
 import {canAdd, usableCards} from "./position.mjs";
 import {drawOdds} from "./draw.mjs";
 import {endTurnIncome, plan, projectedScore} from "./plans.mjs";
-import {compareStanding, margin} from "./standings.mjs";
+import {retained} from "./characters.mjs";
+import {compareStanding, margin, withBanditGain} from "./standings.mjs";
 
 // Compare the same alternative during the draft and before the ordinary
 // resource. Spending this income rules out permanent points for the turn
@@ -11,8 +12,8 @@ export function moneylenderFinish(ctx, role, budget, limit) {
         room.phase === 2 && !room.incomeAction) return;
     const count = api.getCharacterIncome(me.city, role);
     if (!count) return;
-    const gold = room.banditShareSlot === me.slot ? Math.ceil(count / 2) : count;
-    const funded = plan(ctx, budget + gold, role, limit, 0, {incomeTaken: true});
+    const gold = retained(ctx, count);
+    const funded = plan(withBanditGain(ctx, count - gold), budget + gold, role, limit, 0, {incomeTaken: true});
     if (funded?.wins) return {...funded, spentPoints: true};
 }
 
@@ -39,7 +40,7 @@ function finishResources(ctx, city, empty, balance, stock, share) {
 export function philharmonicIncome(ctx, before, raid) {
     const {api, room, me, player} = ctx;
     const role = room.currentCharacter;
-    if (!room.incomeAction || !api.countDistricts(me.city, "money_changers") ||
+    if (!room.incomeAction || !api.countDistricts(me.city, "philharmonic") ||
         !api.canSplitIncome(me.city, role)) return;
     const stock = room.districtDeckCount + room.districtDiscardCount;
     const share = n => room.banditShareSlot === me.slot ? Math.ceil(n / 2) : n;

@@ -1,9 +1,10 @@
 import {canAdd, cardValue, deckEstimate, spareGoldValue, usableCards} from "./position.mjs";
 import {crownInvestment, frameworkOptionValue, handOrder, plan, turnForecast} from "./plans.mjs";
-import {buildLimit, characterRules, income, incomeKind, possibleRoles, nextMagicianRisk, nextBlackmailRisk} from "./characters.mjs";
+import {withBanditGain} from "./standings.mjs";
+import {buildLimit, grossIncome, retained as retainedGain, characterRules, income, incomeKind, possibleRoles, nextMagicianRisk, nextBlackmailRisk} from "./characters.mjs";
 export {income} from "./characters.mjs";
-import {districtCard, drawSample, followUpChance, sampleOdds} from "./draw.mjs";
-import {finishDrawOdds} from "./finish-odds.mjs";
+import {districtCard, drawSample, eachDrawGroup, followUpChance, hitChance, sampleOdds} from "./draw.mjs";
+import {finishDrawOdds, oneBuildAway} from "./finish-odds.mjs";
 import {wizardFinish} from "./wizard.mjs";
 import {strategistValue} from "./strategist.mjs";
 import {forgeDraw} from "./development.mjs";
@@ -12,7 +13,7 @@ import {moneylenderFinish} from "./philharmonic.mjs";
 function kept(ctx, count) {
     const available = ctx.room.districtDeckCount + ctx.room.districtDiscardCount;
     const drawn = Math.min(available, count);
-    return ctx.room.banditShareSlot === ctx.slot ? Math.ceil(drawn / 2) : drawn;
+    return retainedGain(ctx, drawn);
 }
 
 // Capacity of a single draw. The Collector still needs matching cards in the deck.
@@ -73,7 +74,8 @@ function budgetPlan(ctx, budget, role, limit, deferredCoins = 0) {
     const normal = plan(ctx, budget, role, limit, pending ? deferredCoins + included : deferredCoins,
         {budgetedIncome: included});
     if (!pending) return normal;
-    const early = plan(ctx, budget, role, limit, deferredCoins, {incomeTaken: true});
+    const early = plan(withBanditGain(ctx, grossIncome(ctx, role) - included),
+        budget, role, limit, deferredCoins, {incomeTaken: true});
     if (early?.buildBeforeGold && (!normal || early.priority > normal.priority ||
         early.priority === normal.priority && early.taxes < normal.taxes))
         return {...early, incomeFirst: true};
@@ -93,7 +95,9 @@ export function emptyHandFinish(ctx, p, role, unseen) {
     const flexible = incomeKind(seat, role) === "mixed" ? earnings : 0;
     const ability = flexible ? 0 : role === "7_3" ? 7 : roleDraw(seat, role);
     const gold = api.getResourceGold(p.city, ctx.setup.rules);
-    const cards = api.getResourceCardCount(p.city, ctx.setup.rules);
+    // Bound the resource before combining it with other draws. Even a
+    // maximum-size request cannot see more than the two physical piles
+    const cards = Math.min(available, api.getResourceCardCount(p.city, ctx.setup.rules));
     const forges = api.countDistricts(p.city, "forgery");
     const prices = new Map();
     const fills = card => canAdd(ctx, card, role, p.city) &&
@@ -258,7 +262,7 @@ export function frameworkIncome(ctx, best, afterIncome, exposure) {
     const total = api.getCharacterIncome(me.city, role);
     const available = Math.min(total, room.districtDeckCount + room.districtDiscardCount);
     const acting = {...ctx, room: {...room, incomeAction: false}};
-    const goldShare = amount => room.banditShareSlot === me.slot ? Math.ceil(amount / 2) : amount;
+    const goldShare = amount => retainedGain(ctx, amount);
     const reserve = Math.max(best?.priority ?? 0, afterIncome?.priority ?? 0);
     let choice;
     for (let cards = 1; cards <= available; cards++) {
@@ -281,35 +285,64 @@ export function frameworkIncome(ctx, best, afterIncome, exposure) {
 // Look for a winning out among the cards this seat has not accounted for.
 // This is an opportunity, never a claim about the actual top of the deck.
 export function finishingDraw(ctx, role, limit, budget, choices, sample = ctx.api.getResourceCardCount(ctx.me.city, ctx.setup.rules),
-    winners = new Set()) {
+    winners = new Set(), keptCards) {
     const {me, room, player, api} = ctx;
-    if (!me.ready || limit < 0 || room.buildingBan) return null;
+    if (!oneBuildAway(ctx) || limit < 0 || room.buildingBan) return null;
     const draw = drawCandidates(ctx, choices, sample);
     const {total, seen} = draw;
     if (!seen) return null;
+    // Unlike a selection of one from many, the Library receives the
+    // entire draw before the Bandit takes a random subset
+    const kept = Math.min(keptCards ?? 1, seen);
+    const random = keptCards != null;
+    if (random) ctx = withBanditGain(ctx, 0, seen - kept);
     const colors = new Set();
     let best, hits = 0, rainbow = 0;
-    const hasFramework = api.countDistricts(me.city, "framework") > 0;
-    for (const [index, card] of draw.pool.entries()) {
-        if (!hasFramework && role !== "5_3" && !["den_of_thieves", "necropolis"].includes(card.type) &&
-            api.getBuildCost(me.city, card) > budget) continue;
-        if (card.type !== "mirror_hall" && !canAdd(ctx, card, role)) continue;
-        const hand = [...player.hand, card];
-        const build = budgetPlan({...ctx, player: {...player, hand}}, budget, role, limit);
-        if (!build?.wins || build.score.citySize < room.citySize) continue;
-        const copies = draw.counts?.[card.type] ?? 1;
-        winners.add(card.type);
-        hits += copies;
+    function evaluate(cards, index, weight) {
+        const hand = player.hand.concat(cards);
+        // For large or partially known draws we price one candidate at a
+        // time. Count unmodelled payment cards once, on a single Den
+        if (cards.length < kept) {
+            const i = hand.findIndex(c => c.type === "den_of_thieves");
+            if (i >= 0) hand[i] = {...hand[i], buildDiscount: (hand[i].buildDiscount || 0) + kept - cards.length};
+        }
+        const build = budgetPlan({...ctx, player: {...player, hand}, me: {...me, cards: hand.length}}, budget, role, limit);
+        if (!build?.wins || build.score.citySize < room.citySize) return;
+        const type = cards.find(c => !build.hand.includes(c))?.type ?? cards[0].type;
+        winners.add(type);
+        hits += weight;
         if (build.score.bonuses.some(b => b.id === "all_colors")) {
-            colors.add(card.type);
-            rainbow += copies;
+            colors.add(type);
+            rainbow += weight;
         }
         if (build.score.total > (best?.score ?? -Infinity))
-            best = {index, type: card.type, score: build.score.total};
+            best = {index, type, score: build.score.total};
     }
-    const chance = draw.chance(winners, hits);
-    return best && chance ? {...best, total, hits, seen, budget, chance,
-        rainbowChance: draw.chance(colors, rainbow)} : null;
+    // Evaluate small hands jointly. A pair with two winning cards is
+    // still only one outcome, and a duplicate can pay for a held Den
+    if (kept > 1) {
+        let exact = true;
+        if (choices && kept === seen) evaluate(choices, 0, 1);
+        else if (choices) {
+            // A Tower preview contains at most three physical cards
+            for (let i = 0; i < seen; i++) evaluate(choices.toSpliced(i, 1), 0, 1 / seen);
+        } else exact = eachDrawGroup(api, draw, kept, (cards, probability) => evaluate(cards, 0, probability));
+        if (exact) return best ? {...best, total, seen, budget, chance: Math.min(1, hits),
+            rainbowChance: Math.min(1, rainbow)} : null;
+    }
+    const hasFramework = api.countDistricts(me.city, "framework") > 0;
+    const canPay = role === "5_3" || player.hand.some(c => c.type === "den_of_thieves");
+    for (const [index, card] of draw.pool.entries()) {
+        if (!canPay && !hasFramework && !["den_of_thieves", "necropolis"].includes(card.type) &&
+            api.getBuildCost(me.city, card) > budget) continue;
+        if (!canPay && card.type !== "mirror_hall" && !canAdd(ctx, card, role)) continue;
+        evaluate([card], index, draw.counts?.[card.type] ?? 1);
+    }
+    const chance = (types, n) => choices && random ? hitChance(seen, n, kept)
+        : draw.chance(types, n, random ? kept : seen);
+    const probability = chance(winners, hits);
+    return best && probability ? {...best, total, hits, seen, budget, chance: probability,
+        rainbowChance: chance(colors, rainbow)} : null;
 }
 
 // Architect and Scholar see their ability cards before selecting a resource.
@@ -321,7 +354,7 @@ function roleSearch(ctx, role, limit, budget, coins, ordinary, abilitySeen, affo
         const steal = wizardFinish(ctx);
         return steal && (!ordinary || steal.chance >= ordinary.chance) ? steal : null;
     }
-    if (!abilitySeen || !ctx.me.ready) return null;
+    if (!abilitySeen || !oneBuildAway(ctx)) return null;
     const funded = new Set();
     const first = finishingDraw(ctx, role, limit, budget + coins, null, abilitySeen, funded);
     if (first?.chance === 1) return first;
@@ -393,16 +426,18 @@ export function laterBuild(ctx, balance) {
 export function resourcePlan(ctx, {role = ctx.room.currentCharacter, limit = ctx.room.buildDistricts,
     budget = ctx.me.gold + (ctx.room.incomeAction ? income(ctx, role) : 0), navigator = false, extraCards = 0} = {}) {
     const {me, api, final} = ctx;
-    const coins = navigator ? characterRules(role).resourceChoice : api.getResourceGold(me.city, ctx.setup.rules);
+    const gross = navigator ? characterRules(role).resourceChoice : api.getResourceGold(me.city, ctx.setup.rules);
+    const coins = retainedGain(ctx, gross);
     const keepAll = navigator || api.countDistricts(me.city, "library") > 0;
-    const keep = kept(ctx, navigator ? coins : keepAll ? api.getResourceCardCount(me.city, ctx.setup.rules) : 1);
+    const keep = kept(ctx, navigator ? gross : keepAll ? api.getResourceCardCount(me.city, ctx.setup.rules) : 1);
     const width = api.getResourceCardCount(me.city, ctx.setup.rules);
     // The Tower shows three cards. Only a fully known resource draw can
     // be evaluated as an exact hand. drawSample handles partial previews.
     const drawSize = Math.min(width, ctx.room.districtDeckCount + ctx.room.districtDiscardCount);
     const resourcePeek = ctx.peek?.length >= drawSize && drawSize ? ctx.peek.slice(0, drawSize) : undefined;
     const abilitySeen = ctx.room.phase === 1 && (role === "7_1" || role === "7_3") ? (role === "7_3" ? 7 : 2) : 0;
-    const finishOdds = me.ready && !navigator ? finishDrawOdds(api, ctx, {role, limit,
+    const finishOdds = oneBuildAway(ctx) && !navigator ? finishDrawOdds(api, ctx, {role, limit,
+        keepAll: abilitySeen ? role === "7_1" : keepAll,
         budget: abilitySeen ? budget + coins : budget, seen: abilitySeen || width}) : undefined;
     const estimate = deckEstimate(ctx, {source: keepAll ? "random" : "resource", role, count: keep,
         seen: keepAll ? keep : width, budget, limit, finishOdds: abilitySeen ? undefined : finishOdds});
@@ -413,10 +448,10 @@ export function resourcePlan(ctx, {role = ctx.room.currentCharacter, limit = ctx
     const treasury = api.countDistricts(me.city, "imperial_treasury") * (1 - ctx.incomeWeight);
     const now = budgetPlan(ctx, budget, role, limit);
     const defer = navigator ? 0 : coins;
-    let funded = budgetPlan(ctx, budget + coins, role, limit, defer);
+    const cash = withBanditGain(ctx, gross - coins);
+    let funded = budgetPlan(cash, budget + coins, role, limit, defer);
     if (role === "6_4" && !now?.wins && !funded?.wins) {
-        const cash = ctx.room.banditShareSlot === me.slot ? Math.ceil(coins / 2) : coins;
-        funded = moneylenderFinish(ctx, role, budget + cash, limit) ?? funded;
+        funded = moneylenderFinish(cash, role, budget + coins, limit) ?? funded;
     }
     const retained = (now?.hand.length ?? me.cards) + extraCards;
     const nextRoundRisk = now?.wins ? 0 : (1 + ctx.weights.safety) *
@@ -477,7 +512,7 @@ export function resourcePlan(ctx, {role = ctx.room.currentCharacter, limit = ctx
     coinValue += forgeGain;
     const affordable = new Set();
     const ordinary = !navigator && keep && !funded?.wins && !now?.wins
-        ? finishingDraw(ctx, role, limit, budget, resourcePeek, width, affordable) : null;
+        ? finishingDraw(ctx, role, limit, budget, resourcePeek, width, affordable, keepAll ? keep : undefined) : null;
     const automatic = funded?.wins || now?.wins ? null :
         roleSearch(ctx, role, limit, budget, coins, ordinary, abilitySeen, affordable);
     const finish = automatic || ordinary;
@@ -514,7 +549,7 @@ export function resourcePlan(ctx, {role = ctx.room.currentCharacter, limit = ctx
     // The reserve is checked before spending on construction. Only
     // credit a better return unlocked by taking coins instead of cards
     const reserveGain = role === "8_4" && (ctx.room.phase === 1 || ctx.player.action === "strategist-action")
-        ? strategistValue(ctx, budget + (ctx.room.banditShareSlot === me.slot ? Math.ceil(coins / 2) : coins)) -
+        ? strategistValue(ctx, budget + coins) -
             strategistValue(ctx, budget) : 0;
     coinValue += reserveGain;
     if (ctx.room.phase === 2 && role === ctx.room.currentCharacter && !navigator && !now && !funded &&
@@ -535,7 +570,7 @@ export function resourcePlan(ctx, {role = ctx.room.currentCharacter, limit = ctx
     const cards = !automatic && keep > 0 && (!!ordinary || navigatorPlan?.search || !finance &&
         ((!ctx.peek && !parkCards && !forge && !rebuildCash && !reserveGain && wantCards && !funded && !final && !treasury) ||
         (!funded?.wins && draw > coinValue)));
-    return {resource: cards ? "card" : "coins", build: cards ? now : funded, draw, coinValue, nextRoundRisk, parkCards,
+    return {resource: cards ? "card" : "coins", build: cards ? now : funded, draw, coinValue, nextRoundRisk, parkCards, keptCards: keep,
         forecast: forecasts?.[cards ? "card" : "coins"], forecasts, estimate, finish, finishOdds, growth, upgrade, blackmailRisk, forge, navigatorPlan,
         resourceValue: cards ? draw : resources + forgeGain + cashEffect - blackmailRisk};
 }

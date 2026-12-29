@@ -52,10 +52,10 @@ function previewClient({width = 1200, ownHand = false} = {}) {
 
 test("Philharmonic Hall opens the existing split picker and keeps the Moneylender's points option", () => {
     const {game, emitted} = gameClient({currentCharacter: "8_1", turnId: 7, incomeAction: true,
-        playerDistricts: [[{type: "school_of_magic"}], [{type: "money_changers"}]]});
+        playerDistricts: [[{type: "school_of_magic"}], [{type: "philharmonic"}]]});
     game.handleTakeIncome();
     assert.deepEqual(emitted.pop(), ["take-income", 7]);
-    game.state.playerDistricts[0].push({type: "money_changers"});
+    game.state.playerDistricts[0].push({type: "philharmonic"});
     for (const role of Object.keys(setup.characterNames).filter(setup.hasColorIncome)) {
         game.state.currentCharacter = role;
         game.handleTakeIncome();
@@ -140,9 +140,13 @@ test("district zoom has a separate cache key and preserves versioned card art an
     const start = source.indexOf("const cardImageVersions");
     const end = source.indexOf("function setupValueClass", start);
     const images = vm.runInNewContext(source.slice(start, end) + "\ncardImages");
-    for (const type of ["manor", "citadel", "masons_guild"]) {
+    for (const [type, url] of [
+        ["manor", "manor.jpg"], ["citadel", "citadel.jpg?v=2"],
+        ["architects_workshop", "architects_workshop.jpg?v=3"],
+        ["conspirators_house", "conspirators_house.jpg?v=3"],
+        ["masons_guild", "fountain_of_fortune.jpg?v=2"], ["philharmonic", "philharmonic.jpg?v=3"]
+    ]) {
         const {backgroundImage, backgroundImageZoomed} = images({type}, {district: setup.districts[type]});
-        const url = type === "masons_guild" ? "fountain_of_fortune.jpg?v=2" : type + ".jpg";
         assert.equal(backgroundImage, `url(/citadels/cards/${url})`);
         assert.equal(backgroundImageZoomed, `url(/citadels/cards/${url}${url.includes("?") ? "&" : "?"}zoom=1)`);
     }

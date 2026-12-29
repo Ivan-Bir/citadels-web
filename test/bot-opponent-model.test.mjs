@@ -54,7 +54,7 @@ function duel(witch, roundNumber, hand, city, other, gold, score, count, offered
     setup.characters = witch ? ["1_2", "2_2", "3_2", "4_1", "5_1", "6_2", "7_4", "8_1"] :
         ["1_1", "2_3", "3_2", "4_4", "5_4", "6_2", "7_2", "8_1"];
     Object.assign(setup.districts.unique, {catacombs: 2, poor_house: 1, judicial_chamber: 1,
-        framework: 1, arsenal: 2, masons_guild: 1, money_changers: 1, flea_market: 3});
+        framework: 1, arsenal: 2, masons_guild: 1, philharmonic: 1, flea_market: 3});
     Object.assign(setup.starting, {minUnique: 1, exactUnique: true});
     const player = {hand: cards(hand), action: "choose", character: [],
         choose: [...offered].map(rank => setup.characters[Number(rank) - 1])};

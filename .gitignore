@@ -2,6 +2,7 @@ node_modules/
 package-lock.json
 output/
 /artwork/
+/generated_images/
 /concepts/
 /.local-host/
 playwright-mcp/

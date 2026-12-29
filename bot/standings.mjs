@@ -1,4 +1,4 @@
-import {possibleRoles, rivalCanAct} from "./characters.mjs";
+import {banditRecipient, possibleRoles, rivalCanAct} from "./characters.mjs";
 
 // Exact public tie breakers, in the order used by GameState.getWinners
 export function compareStanding(a, b) {
@@ -20,6 +20,24 @@ export function changedStanding(ctx, p, city, gold, cards = p.cards) {
         total: p.points + score(city, gold, cards) - score(p.city, p.gold, p.cards)};
 }
 
+// Apply only future transfers. The public score already contains all
+// payments actually received, including Treasury and Map Room points
+export function withBanditGain(ctx, gold, cards = 0) {
+    if (!gold && !cards) return ctx;
+    const recipient = banditRecipient(ctx.room);
+    if (recipient == null || recipient === ctx.me.slot) return ctx;
+    return {...ctx, rivals: ctx.rivals.map(p => {
+        if (p.slot !== recipient) return p;
+        const after = changedStanding(ctx, p, p.city, p.gold + gold, p.cards + cards);
+        return {...p, points: after.total, gold: after.gold, cards: p.cards + cards};
+    })};
+}
+
+export function endRoundStanding(ctx, p, city = p.city, gold = p.gold) {
+    const final = ctx.api.endRoundCity(city);
+    return final === p.city && gold === p.gold ? publicStanding(p) : changedStanding(ctx, p, final, gold);
+}
+
 // After an earlier rank the same reply is possible if every intervening
 // character is known to be out of play. Unknown discards do not count
 export function rankNineNext(ctx) {
@@ -38,7 +56,7 @@ export function margin(ctx, own, target, changed) {
         if (p === target) return changed;
         if (ninth && ctx.room.playerCharacter[p.slot].includes(0))
             return lastReply(ctx, p, p.city, p.gold, p.cards);
-        return publicStanding(p);
+        return endRoundStanding(ctx, p);
     });
     const best = rivals.reduce((a, b) => compareStanding(a, b) >= 0 ? a : b);
     return {lead: own.total - best.total, result: Math.sign(compareStanding(own, best))};
@@ -74,7 +92,7 @@ export function hasLastReply(ctx, player) {
 
 export function lastReply(ctx, player, city, gold, cards) {
     const {room, api} = ctx;
-    const evaluate = (districts, balance) => changedStanding(ctx, player, districts, balance, cards);
+    const evaluate = (districts, balance) => changedStanding(ctx, player, api.endRoundCity(districts), balance, cards);
     if (!hasLastReply(ctx, player)) return evaluate(city, gold);
     const last = room.characterInGame[8];
     const coins = api.getResourceGold(city, ctx.setup.rules);

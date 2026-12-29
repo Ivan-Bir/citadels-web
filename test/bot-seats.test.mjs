@@ -57,13 +57,15 @@ test("only the host changes the lobby bot count and humans keep their seats", ()
     assert.deepEqual(room.playerSlots.filter(Boolean), ["host"]);
 });
 
-test("each of ten random name groups fills eight seats without repeats and survives a snapshot", t => {
+test("each active name group fills eight seats without repeats and survives a snapshot", t => {
     let roll;
     t.mock.method(Math, "random", () => roll);
+    const groups = [0, 1, 2, 4, 5, 6, 7, 8, 9];
     const firstNames = new Set();
-    for (let group = 0; group < 10; group++) {
-        roll = (group + .01) / 10;
+    for (const [index, group] of groups.entries()) {
+        roll = (index + .5) / groups.length;
         const {game} = lobby(8);
+        assert.equal(game.state.botNameGroup, group);
         const names = game.room.botIds.map(id => game.room.playerNames[id]);
         assert.equal(new Set(names).size, 8);
         firstNames.add(names[0]);
@@ -74,7 +76,21 @@ test("each of ten random name groups fills eight seats without repeats and survi
         assert.deepEqual(restored.room.botIds.map(id => restored.room.playerNames[id]), names);
         assert.equal(new Set(restored.room.botIds).size, 8);
     }
-    assert.equal(firstNames.size, 10);
+    assert.equal(firstNames.size, groups.length);
+});
+
+test("a retired name group is replaced only for new bots in restored rooms", t => {
+    t.mock.method(Math, "random", () => 0);
+    const saved = JSON.parse(JSON.stringify(lobby(1).game.getSnapshot()));
+    saved.state.botNameGroup = 3;
+    const first = saved.room.botIds[0];
+    saved.room.playerNames[first] = "Злопамятность";
+    const {game} = support.createRoom(0);
+    game.setSnapshot(saved);
+    send(game, "add-bot");
+    send(game, "add-bot");
+    assert.equal(game.state.botNameGroup, 0);
+    assert.deepEqual(game.room.botIds.map(id => game.room.playerNames[id]), ["Злопамятность", "Wine", "Beer"]);
 });
 
 test("a bot inherits only an existing vacant seat, then yields its hand and pending choice to a human", async t => {

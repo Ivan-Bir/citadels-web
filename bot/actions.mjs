@@ -1,4 +1,5 @@
-import {changedStanding, margin, lastReply, decorations} from "./standings.mjs";
+import {catalog, preferences, shamanSelection} from "./private-choice.mjs";
+import {withBanditGain, changedStanding, margin, lastReply, decorations} from "./standings.mjs";
 import {canAdd, deckEstimate, setupLoss, usableCards} from "./position.mjs";
 import {diplomatOptions, frameworkExposure, publicTrade} from "./diplomat.mjs";
 import {marshalFinish} from "./marshal.mjs";
@@ -13,7 +14,7 @@ import {effectiveDraw, emptyHandFinish, finishingDraw, frameworkDraw, frameworkI
 import {drawOdds, unseenDistricts} from "./draw.mjs";
 import {drawChoice, drawResource, magicianPlan, marketUpgrade} from "./draw-plan.mjs";
 import {weakCards} from "./opening.mjs";
-import {buildLimit, incomeKind, possibleRoles, rivalCanAct} from "./characters.mjs";
+import {buildLimit, grossIncome, retained, incomeKind, possibleRoles, rivalCanAct} from "./characters.mjs";
 import {rivalCard, wizardCard, wizardFinish, wizardTargets} from "./wizard.mjs";
 import {spyTarget} from "./spy.mjs";
 import {philharmonicIncome} from "./philharmonic.mjs";
@@ -192,7 +193,7 @@ function destructionDamage(ctx, rival, index) {
     if (card.type === "framework") future = rival.frameworkGain || (rival.cards ? 1 : 0);
     if (card.type === "park") future = rival.cards <= 1 ? 2 : 0.5;
     if (card.type === "theater") future = theaterValue(ctx, city);
-    if (["catacombs", "poor_house", "masons_guild", "money_changers"].includes(card.type))
+    if (["catacombs", "poor_house", "masons_guild", "philharmonic"].includes(card.type))
         future = production(ctx, city, card, rival.cards);
     if (["library", "factory", "gold_mine", "forgery"].includes(card.type)) future = 1.5;
     return {damage: points + lostSetup + timing + future * incomeWeight, size, points, lostSetup};
@@ -501,11 +502,16 @@ function shamanFollowUp(ctx) {
 
 // A duplicate can be cheap for us to build but worthless to its owner
 // During a construction ban, compare upgrades for the next round too
-function shamanTake(ctx, choices) {
+function shamanTake(ctx, choices, cards) {
     const {api, room, player} = ctx;
     const target = ctx.rivals.find(p => p.slot === room.targetSlot);
-    if (ctx.players !== 2 || !target) return choices.at(-1).index;
-    const hand = player.choose;
+    const hand = cards ?? player.choose;
+    const base = [], withFrame = [];
+    if (ctx.players !== 2 || !target) {
+        if (!cards) return choices.at(-1).index;
+        for (const {index, value} of choices) base[index] = value;
+        return preferences(base, base);
+    }
     const hasFrame = [...target.city, ...hand].some(c => c.type === "framework");
     const cash = target.gold + api.getResourceGold(target.city, ctx.setup.rules);
     // A second opposing character can use the remaining hand before
@@ -517,54 +523,23 @@ function shamanTake(ctx, choices) {
         const card = hand[index];
         const usable = canAdd(ctx, card, null, target.city);
         const price = api.getBuildCost(target.city, card);
-        const discounted = hasFrame && card.type !== "framework" && api.getDistrictType(card) === 9;
+        const discounted = card.type !== "framework" && api.getDistrictType(card) === 9;
         const gain = changedStanding(ctx, target, [...target.city, card], Math.max(0, cash - price)).total - target.points;
-        const denial = usable ? Math.max(0, gain) * (discounted || price <= cash ? 1 : 0.5) : 0;
-        const score = value + followUp(card) + denial * (room.buildingBan || closing ? 1 : 0.4);
+        const denial = usable ? Math.max(0, gain) * (room.buildingBan || closing ? 1 : 0.4) : 0;
+        const own = value + followUp(card);
+        base[index] = own + denial * (price <= cash ? 1 : 0.5);
+        withFrame[index] = discounted ? own + denial : base[index];
+        const score = hasFrame ? withFrame[index] : base[index];
         if (!best || score >= best.score) best = {index, score};
     }
-    return best.index;
+    return cards ? preferences(base, withFrame) : best.index;
 }
 
-// The Shaman puts unused cards on top in order. A Market can take the
-// first one this turn, even if the ordinary resource must be coins
-function shamanRow(ctx) {
-    const {api, room, player, me, rivals} = ctx;
-    const returning = player.action === "shaman-return";
-    const row = player.choose;
-    const market = me.city.some(c => c.type === "flea_market" && c.actionsUsed?.flea_market !== room.turnId)
-        && player.hand.some(c => c.type !== "secret_vault");
-    const target = returning && rivals.find(p => p.slot === room.targetSlot);
-    const denied = kind => target && !room.buildingBan && room.playerCharacter[target.slot].includes(0)
-        ? Math.max(0, ...target.known.map(type => api.districts[type].type === kind &&
-            api.canAddDistrict(target.city, type, ctx.setup.rules) ? type === "flea_market" ? 4 : 1 : 0)) : 0;
+function shamanRow(ctx, cards) {
+    const row = cards ?? ctx.player.choose;
     const values = row.map(card => keepValue(ctx, card));
     const gains = row.map(shamanFollowUp(ctx));
-    let best;
-    for (const gift of returning ? row.keys() : [-1]) {
-        // A duplicate in our city can be a strong gift for the rival
-        const cost = returning ? values[gift] * 0.3 + row[gift].cost * 0.5 -
-            denied(api.getDistrictType(row[gift])) : 0;
-        for (const keep of row.keys()) {
-            if (gift === keep) continue;
-            const top = row.findIndex((_, i) => i !== keep && i !== gift);
-            let value = values[keep] + gains[keep] - cost;
-            if (market && top >= 0) {
-                value += values[top] * 0.9;
-                const pair = [row[keep], row[top]];
-                if (pair.some(c => c.type === "framework") && !api.countDistricts(me.city, "framework")) {
-                    const upgrade = pair.find(c => c.type !== "framework");
-                    if (upgrade && canAdd(ctx, upgrade) && api.getDistrictType(upgrade) === 9) {
-                        const gain = projectedScore(ctx, [...me.city, upgrade], player.hand, me.gold).total - me.points;
-                        value += Math.max(0, gain - 3);
-                        if (upgrade === row[keep]) value += 0.5;
-                    }
-                }
-            }
-            if (!best || value > best.value) best = {value, index: returning ? gift : keep};
-        }
-    }
-    return best?.index ?? 0;
+    return cards ? preferences(values, gains) : shamanSelection(ctx.api, ctx, values, gains);
 }
 
 function collectorBasis({api, me, player, unseen, knownDiscard = []}) {
@@ -589,6 +564,12 @@ function collectorBasis({api, me, player, unseen, knownDiscard = []}) {
 
 export function chooseCard(ctx) {
     const {player, room} = ctx;
+    if (ctx.privateOffer) {
+        const cards = catalog(ctx.api);
+        if (player.action === "wizard-card-action") return preferences(...wizardCard(ctx, cards));
+        if (player.action === "shaman-card") return shamanTake(ctx, handOrder(ctx, cards), cards);
+        return shamanRow(ctx, cards);
+    }
     if (player.action === "spy-cards") return command("spy-cards-end", [], "Завершить просмотр");
     if (player.action === "district-peek") return command("district-peek-close", [], "Завершить просмотр");
     if (player.action === "wizard-card-action") {
@@ -602,13 +583,15 @@ export function chooseCard(ctx) {
         const scholar = player.action === "scholar-response";
         const choice = !scholar && drawChoice(ctx);
         if (choice) return choice;
-        const budget = ctx.me.gold + (room.incomeAction ? income(ctx, room.currentCharacter) : 0)
-            + (scholar && !room.tookResource ? ctx.api.getResourceGold(ctx.me.city, ctx.setup.rules) : 0);
-        const finish = finishingDraw(ctx, room.currentCharacter, room.buildDistricts, budget, player.choose);
+        const gross = scholar && !room.tookResource ? ctx.api.getResourceGold(ctx.me.city, ctx.setup.rules) : 0;
+        const coins = retained(ctx, gross);
+        const budget = ctx.me.gold + (room.incomeAction ? income(ctx, room.currentCharacter) : 0) + coins;
+        const funded = withBanditGain(ctx, gross - coins);
+        const finish = finishingDraw(funded, room.currentCharacter, room.buildDistricts, budget, player.choose);
         if (finish) return command(scholar ? "scholar-response" : "take-card", [finish.index],
             "Завершить город с учётом доступного дохода");
-        const growth = growthDraw(ctx, room.currentCharacter, room.buildDistricts, budget, player.choose);
-        const upgrade = frameworkDraw(ctx, room.currentCharacter, room.buildDistricts, budget, player.choose);
+        const growth = growthDraw(funded, room.currentCharacter, room.buildDistricts, budget, player.choose);
+        const upgrade = frameworkDraw(funded, room.currentCharacter, room.buildDistricts, budget, player.choose);
         if (upgrade && (!growth || upgrade.expected > growth.expected))
             return command(scholar ? "scholar-response" : "take-card", [upgrade.index], "Выбрать замену Строительным лесам");
         if (growth) return command(scholar ? "scholar-response" : "take-card", [growth.index],
@@ -1016,14 +999,14 @@ export function play(ctx, draft) {
             const raid = attack(funded, null, draft);
             return philharmonicIncome(ctx, null, raid);
         }
-        const afterIncome = availableIncome ? plan({...ctx, room: {...room, incomeAction: false}},
-            me.gold + availableIncome) : null;
+        const afterIncome = availableIncome ? plan(withBanditGain({...ctx, room: {...room, incomeAction: false}},
+            grossIncome(ctx, room.currentCharacter) - availableIncome), me.gold + availableIncome) : null;
         if (player.action === "strategist-action") {
             const action = strategistAction(ctx, best, afterIncome);
             if (action) return action;
         }
         if (room.incomeAction && room.currentCharacter[0] !== "8" &&
-            ctx.api.countDistricts(me.city, "money_changers")) {
+            ctx.api.countDistricts(me.city, "philharmonic")) {
             const split = philharmonicIncome(ctx, best);
             if (split) return split;
         }

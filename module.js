@@ -7,7 +7,8 @@ function init(wsServer, path) {
         app = wsServer.app,
         registry = wsServer.users,
         rules = require("./public/rules"),
-        {maskedRoom, publicId, resolveTarget, maskMessage} = require("./room-privacy"),
+        utils = require('./utils'),
+        {maskedRoom, publicId, resolveTarget, publicChatMessage} = require("./room-privacy"),
         {seatBot} = require("./bot/seats.cjs"),
         emotes = require("./public/emotes"),
         setupConfig = require("./public/setup"),
@@ -31,6 +32,12 @@ function init(wsServer, path) {
 
     function registeredId(catalog, key) {
         return catalog && Object.hasOwn(catalog, key) ? catalog[key]?.id ?? null : null;
+    }
+
+    function restoreDistrictIds(entry, ...fields) {
+        for (const key of fields) {
+            if (typeof entry?.[key] === "string") entry[key] = setupConfig.normalizeDistrictId(entry[key]);
+        }
     }
 
     class GameState extends wsServer.users.RoomState {
@@ -58,8 +65,8 @@ function init(wsServer, path) {
                     if (online == null) return;
                     if (room.namesHidden) {
                         if (event === "profile") return;
-                        if (event === "chat-history") data = {chat: data.chat, messages: data.messages.map(maskMessage)};
-                        if (event === "chat-message") data = {chat: data.chat, message: maskMessage(data.message)};
+                        if (event === "chat-history") data = {chat: data.chat, messages: data.messages.map(publicChatMessage)};
+                        if (event === "chat-message") data = {chat: data.chat, message: publicChatMessage(data.message)};
                         if (event === "state" || event === "emote") {
                             for (const viewer of typeof online === "string" ? [online] : online) {
                                 const masked = event === "state" ? maskedRoom(data, viewer, state.playerAliases)
@@ -372,6 +379,7 @@ function init(wsServer, path) {
 
         restoreRoleHistory() {
             const {roleHistory, roundNumber, rankEightAction, puppeteerMarks, playerSlots, playerCharacter} = this.room;
+            restoreDistrictIds(rankEightAction, "district", "offeredDistrict");
             if (rankEightAction && !roleHistory[rankEightAction.role]) {
                 const {actor, actorSlot, role, byWitch} = rankEightAction;
                 roleHistory[role] = {round: roundNumber, actor, actorSlot, byWitch, actions: [], builds: [], districts: [], rankEight: rankEightAction};
@@ -379,7 +387,11 @@ function init(wsServer, path) {
             // Old rooms stored the Witch's actions on the borrowed token. Only use public identities.
             for (const [role, history] of Object.entries(roleHistory)) {
                 history.districts = history.districts.filter(entry => !entry.doubleIncome);
+                restoreDistrictIds(history.rankEight, "district", "offeredDistrict");
+                for (const build of history.builds) restoreDistrictIds(build, "district");
+                for (const entry of history.districts) restoreDistrictIds(entry, "district", "result");
                 for (const action of history.actions) {
+                    restoreDistrictIds(action, "district", "result");
                     if (action.type === "collect") delete action.basis;
                 }
                 if (!history.byWitch) continue;
@@ -429,14 +441,28 @@ function init(wsServer, path) {
                         this.shamanGift = {slot: Number(slot), card: last};
                 }
             }
-            // Previous rooms kept the first click as an index in the full row until the second click.
             const chooser = this.state.players[this.room.currentPlayer];
+            // JSON snapshots cannot preserve the shared draft offer. A
+            // snapshot saved during discard may already contain a stale list
+            if (this.room.phase === 1 && ["choose", "discard"].includes(chooser?.action))
+                chooser.choose = this.state.characterDeck;
+            // Early snapshots did not tag deck choices. A resource draw
+            // preserves the current role action, even under the Witch
+            if (this.room.phase === 3 && this.room.targetSlot == null && chooser?.chooseSource == null &&
+                Array.isArray(chooser?.choose) && chooser.choose.length &&
+                (chooser.action === "scholar-response" || this.room.tookResource && rules.isResourceChoice(chooser)))
+                chooser.chooseSource = "districtDeck";
+            // Previous rooms kept the first click as an index in the full row until the second click
             if (this.room.phase === 3 && this.room.currentCharacter === "3_4" && chooser?.action === "shaman-keep"
                 && this.state.players[this.room.targetSlot] && Number.isInteger(chooser.shamanReturnIndex)
                 && chooser.choose?.[chooser.shamanReturnIndex]) {
                 this.giveShamanCard(chooser.shamanReturnIndex);
                 delete chooser.shamanReturnIndex;
             }
+            for (const player of Object.values(this.state.players))
+                restoreDistrictIds(player, "shamanReceived", "shamanReturned");
+            for (const move of this.state.localJournal?.hidden || [])
+                restoreDistrictIds(move, "selected");
             this.room.winnerPlayer = snapshot.room.winnerPlayer ?? null;
             this.room.winnerPlayers = snapshot.room.winnerPlayers ?? (this.room.winnerPlayer == null ? [] : [this.room.winnerPlayer]);
             this.room.gameEndReason = setupConfig.getGameEndReason(snapshot.room);
@@ -527,6 +553,7 @@ function init(wsServer, path) {
             for (const card of savedCards) {
                 if (!card || typeof card !== "object" || seenCards.has(card)) continue;
                 seenCards.add(card);
+                restoreDistrictIds(card, "type");
                 if (this.room.phase !== 0 && Object.hasOwn(previousCosts, card.type) && card.cost === previousCosts[card.type])
                     card.cost = setupConfig.districts[card.type].cost;
                 const match = /^district-(\d+)$/.exec(card.instanceId);
@@ -538,6 +565,9 @@ function init(wsServer, path) {
                     savedCards.push(...card.exposition);
                 }
             }
+            // Older saves may contain recycled cards with play effects and IDs counted above
+            this.state.districtDeck.forEach(utils.clearDistrictPlayState);
+            this.state.districtDiscard.forEach(utils.clearDistrictPlayState);
             this.updateConspiracies();
             this.updateBuildingBans();
             this.room.gameSetup = snapshot.room.gameSetup
@@ -549,7 +579,8 @@ function init(wsServer, path) {
             this.room.districtDeckCount = this.state.districtDeck.length;
             this.room.districtDiscardCount = this.state.districtDiscard.length;
             this.room.citySize = this.state.maxDistricts;
-            this.refreshScoreDetails(snapshot.room.playerScoreDetails);
+            const savedRules = snapshot.state.gameRules ?? snapshot.room.gameSetup?.rules;
+            this.refreshScoreDetails(snapshot.room.playerScoreDetails, !!savedRules?.bonuses);
             this.room.onlinePlayers = new rules.JSONSet();
             this.room.spectators = new rules.JSONSet();
             this.room.onlinePlayers.clear();

@@ -12,7 +12,7 @@ test("expansion catalog supplies opt-in districts while the standard deck stays 
         divination_tower: [9, 3, 1], artisans_court: [9, 4, 1], judicial_chamber: [9, 3, 1],
         seminary: [5, 4, 0], sloboda: [4, 6, 0], exchange: [6, 6, 0],
         papal_residence: [5, 6, 0], citadel: [8, 6, 0], flea_market: [9, 2, 1], old_chest: [9, 1, 1], masons_guild: [9, 5, 1],
-        money_changers: [9, 6, 1]
+        philharmonic: [9, 6, 1]
     };
     assert.equal(Object.keys(setup.districts).length, 65);
     assert.equal(setup.basicIds.length, 23);
@@ -27,8 +27,8 @@ test("expansion catalog supplies opt-in districts while the standard deck stays 
     }
     assert.equal(setup.districts.catacombs.description,
         "Один раз в ход получите 1 золотой (всего не более 3). Не учитывается в счет кварталов для строительства города");
-    assert.equal(setup.districts.money_changers.name, "Филармония");
-    assert.equal(setup.districts.money_changers.description,
+    assert.equal(setup.districts.philharmonic.name, "Филармония");
+    assert.equal(setup.districts.philharmonic.description,
         "Вы можете получать доход за кварталы своего цвета золотом и картами в любом сочетании");
     assert.equal(setup.districts.masons_guild.name, "Фонтан удачи");
     assert.equal(setup.districts.flea_market.description, "Раз в свой ход можете сбросить 1 карту из руки, чтобы взять 1 карту из колоды.");
@@ -36,8 +36,8 @@ test("expansion catalog supplies opt-in districts while the standard deck stays 
     const standard = setup.getDefaultSetup();
     assert.equal(setup.getDeckSummary(standard.districts.basic, standard.districts.unique).total, 65);
     assert.ok(Object.keys(expected).every(id => !standard.districts.unique[id]));
-    assert.deepEqual(utils.createDeck(4, ["money_changers"], {}),
-        [{type: "money_changers", kind: 9, cost: 6}]);
+    assert.deepEqual(utils.createDeck(4, ["philharmonic"], {}),
+        [{type: "philharmonic", kind: 9, cost: 6}]);
     assert.deepEqual(utils.createDeck(4, ["catacombs"], {stone_bridge: 2, seminary: 1})
         .map(value => [value.type, value.kind, value.cost]).sort(),
         [["catacombs", 9, 2], ["seminary", 5, 4], ["stone_bridge", 0, 3], ["stone_bridge", 0, 3]]);

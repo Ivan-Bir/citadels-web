@@ -1,6 +1,6 @@
 import {collectGold, income} from "./characters.mjs";
 import {endTurnIncome, firstBuilds, projectedScore} from "./plans.mjs";
-import {changedStanding, compareStanding, lastReply, publicStanding} from "./standings.mjs";
+import {changedStanding, compareStanding, lastReply, endRoundStanding} from "./standings.mjs";
 
 const marshal = "8_3";
 
@@ -68,7 +68,7 @@ export function marshalFinish(ctx, budget = ctx.me.gold, drafting = false) {
         const after = tax ? {...ctx, room: {...room, tax: (room.tax ?? 0) + tax}} : ctx;
         const best = rivals.reduce((top, p) => {
             const other = p === target?.p ? target : p;
-            const score = drafting ? (other === p ? publicStanding(p) : changedStanding(ctx, p, other.city, other.gold))
+            const score = drafting ? endRoundStanding(ctx, p, other.city, other.gold)
                 : lastReply(after, p, other.city, other.gold, p.cards);
             return !top || compareStanding(score, top) > 0 ? score : top;
         }, null);
@@ -81,7 +81,7 @@ export function marshalFinish(ctx, budget = ctx.me.gold, drafting = false) {
         if (collect) gold += income(ctx, marshal, city);
         const {relief, court} = endTurnIncome(ctx, city, gold);
         gold += relief + court;
-        const own = {...projectedScore(ctx, city, hand, gold), gold};
+        const own = {...projectedScore(ctx, api.endRoundCity(city), hand, gold), gold};
         const opponent = strongest(target, build?.taxes ?? 0);
         const result = Math.sign(compareStanding(own, opponent));
         if (result < 0) return;

@@ -8,7 +8,7 @@ import {planTheater, useTheater} from "./theater.mjs";
 import {play, chooseCard} from "./actions.mjs";
 import {effectiveDraw} from "./economy.mjs";
 import {drawProfile, drawSample, initialCounts} from "./draw.mjs";
-import {finishDrawOdds} from "./finish-odds.mjs";
+import {finishDrawOdds, oneBuildAway} from "./finish-odds.mjs";
 export {drawOdds, drawProfile, hitChance, unseenDistricts} from "./draw.mjs";
 export {finishDrawOdds} from "./finish-odds.mjs";
 
@@ -30,7 +30,7 @@ export function evaluate(api, view) {
         unseen, startingOdds: view.startingOdds ?? drawProfile(initialCounts(view.setup)),
         drawOdds: Object.fromEntries(Object.entries(sample.counts).map(([type, count]) =>
             [type, sample.chance(new Set([type]), count)])),
-        finishOdds: me.ready ? finishDrawOdds(api, ctx) : undefined,
+        finishOdds: oneBuildAway(ctx) ? finishDrawOdds(api, ctx) : undefined,
         randomEstimate: deckEstimate(ctx), resourceEstimate: deckEstimate(ctx, {source: "resource"}),
         effectiveDraw: effectiveDraw(ctx), handCard: cardValue(ctx, "hand"), randomCard: cardValue(ctx),
         resourceCard: cardValue(ctx, "resource"), scholarCard: cardValue(ctx, "scholar")};

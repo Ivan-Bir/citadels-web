@@ -266,7 +266,8 @@ export function deckEstimate(ctx, {source = "random", role = ctx.room.currentCha
     const next = reserve ? {...ctx, room: {...room, buildingBan: room.nextRoundBuildingBan},
         player: {...ctx.player, shamanForbiddenKind: null}} : ctx;
     const odds = !reserve && finishOdds ? {chance: finishOdds.finishChance, seen: finishOdds.seen} :
-        growthOdds(next, {role: reserve ? null : role, budget, limit: reserve ? 1 : limit, seen});
+        growthOdds(next, {role: reserve ? null : role, budget, limit: reserve ? 1 : limit, seen,
+            keepAll: source === "random", kept: source === "random" ? Math.min(count, seen) : undefined});
     const {chance} = odds;
     // Compare against a normal draw with two coins in the original setup.
     // Near the end a miss costs more, as fewer turns remain to use it.

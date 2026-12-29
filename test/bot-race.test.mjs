@@ -69,7 +69,7 @@ test("bot preset supplies five separate hands and the 96-card deck, without chan
     assert.deepEqual(setup.districts.basic, {...api.getDefaultBasicCounts(),
         sloboda: 1, citadel: 1, papal_residence: 1, exchange: 1});
     assert.deepEqual(setup.districts.unique, Object.fromEntries(api.uniqueIds
-        .filter(id => !["theater", "conspirators_house", "masons_guild", "money_changers"].includes(id)).map(id => [id, 1])));
+        .filter(id => !["theater", "conspirators_house", "masons_guild", "philharmonic"].includes(id)).map(id => [id, 1])));
 });
 
 test("a matched comparison rotates the candidate through all five seats", () => {

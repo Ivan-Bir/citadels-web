@@ -14,7 +14,7 @@ function fixture(hidden = true) {
         authUsers: entries(id => ({_id: "Account_" + id, name: "Discord_" + id, gameSettings: {syncName: true}})),
         playerAvatars: entries(id => "Avatar_" + id),
         userVoice: entries(() => true), userMuteSelf: entries(() => false),
-        chatLastMessages: [{sender: "Nickname_host", text: "hello", datetime: 1}]
+        chatLastMessages: [{sender: "Nickname_host", text: "hello", datetime: 1, user: "host", slot: 0, color: "red"}]
     });
     messages.length = 0;
     game.userEvent("host", "start-game", [chars, [], null, timer, setup.getDefaultBasicCounts(), {rules: {hidePlayerNames: hidden}}]);
@@ -25,7 +25,8 @@ const last = (messages, id, event = "state") => messages.findLast(m => m.event =
     (m.target === id || m.target.has?.(id))).data;
 const save = game => JSON.parse(JSON.stringify(game.getSnapshot()));
 
-function assertAnonymous(payload, viewer) {
+function assertAnonymous({chatLastMessages, ...payload}, viewer) {
+    if (chatLastMessages) assert.deepEqual(chatLastMessages, [{sender: "Nickname_host", text: "hello", datetime: 1}]);
     const encoded = JSON.stringify(payload);
     assert.doesNotMatch(encoded, /Nickname_|Discord_|Account_|Avatar_|playerAliases/);
     for (const id of users) if (id !== viewer) assert.ok(!encoded.includes('"' + id + '"'), id);
@@ -59,19 +60,27 @@ test("masked state preserves the viewer's seat, hides profiles and does not expo
     for (const packet of messages) assertAnonymous(packet.data, packet.target);
 });
 
-test("chat, profile responses and later room updates cannot reveal hidden names", () => {
+test("both chats show nicknames without linking them to seats, colors or profiles", () => {
     const {game, messages} = fixture();
-    const chat = "local", message = {text: "test", sender: "Nickname_player-1", user: "player-1", datetime: 1};
+    const expected = {text: "test", sender: "Nickname_player-1", datetime: 1};
+    const message = {...expected, user: "player-1", slot: 2, color: "red"};
     messages.length = 0;
     game.send("host", "profile", {name: "Discord_player-1"});
-    game.send("host", "chat-history", {messages: [message], chat});
-    game.send(game.room.onlinePlayers, "chat-message", {message, chat});
+    for (const chat of ["local", "global"]) {
+        game.send("host", "chat-history", {messages: [message], chat, user: "player-1"});
+        game.send(game.room.onlinePlayers, "chat-message", {message, chat, slot: 2});
+        assert.deepEqual(last(messages, "host", "chat-history"), {chat, messages: [expected]});
+        for (const viewer of users)
+            assert.deepEqual(last(messages, viewer, "chat-message"), {chat, message: expected});
+    }
     game.room.playerNames["player-1"] = "Nickname_changed";
     game.updatePublicState();
     assert.equal(messages.some(m => m.event === "profile"), false);
-    assert.equal(last(messages, "host", "chat-history").messages[0].text, "test");
-    assert.equal(last(messages, "host", "chat-message").message.sender, "Участник");
-    for (const packet of messages) assertAnonymous(packet.data, packet.target);
+    for (const viewer of users) {
+        const view = last(messages, viewer);
+        assert.deepEqual(view.chatLastMessages, [{sender: "Nickname_host", text: "hello", datetime: 1}]);
+        assertAnonymous(view, viewer);
+    }
     assert.equal(message.sender, "Nickname_player-1");
 });
 

@@ -53,6 +53,58 @@ test("Wizard inspection and theft publish seats and signed counts, and close the
     assert.equal(game.getSnapshot().room.roleEffects, undefined);
 });
 
+test("a card discarded through the Laboratory loses the Wizard's extra build when drawn by the King", () => {
+    const {game, messages} = roleTurn("3_2", {targetHand: ["temple", "market"], city: ["laboratory"]});
+    const temple = game.state.players[1].hand[0];
+    game.room.playerGold[1] = 8;
+    emit(game, "host", "wizard-choose-player", 1);
+    emit(game, "host", "wizard-choose-card", 0);
+    assert.equal(privateState(messages, "host").hand[0].wizard, true);
+    emit(game, "host", "laboratory-action", 0, 0);
+    assert.equal(game.state.districtDiscard[0], temple);
+    assert.deepEqual(temple, district("temple"));
+    emit(game, "host", "take-resources", "coins");
+    emit(game, "host", "end-turn");
+
+    assert.equal(game.room.currentCharacter, "4_1");
+    emit(game, "player-1", "take-resources", "card");
+    emit(game, "player-1", "take-card", 0);
+    assert.equal(game.state.players[1].hand[1], temple);
+    assert.deepEqual(privateState(messages, "player-1").hand, cards("market", "temple"));
+    emit(game, "player-1", "build", 0);
+    assert.equal(game.room.buildDistricts, 0);
+    emit(game, "player-1", "build", 0);
+    assert.deepEqual(types(game.room.playerDistricts[1]), ["market"]);
+    assert.deepEqual(game.state.players[1].hand, cards("temple"));
+});
+
+test("the Flea Market immediately recycles a stolen card with its discount but without the Wizard's privilege", () => {
+    const {game} = roleTurn("3_2", {targetHand: ["manor"], city: ["flea_market"]});
+    const manor = game.state.players[1].hand[0];
+    manor.buildDiscount = 1;
+    emit(game, "host", "wizard-choose-player", 1);
+    emit(game, "host", "wizard-choose-card", 0);
+    assert.equal(manor.wizard, true);
+    emit(game, "host", "flea-market-action", 0, 0);
+    assert.equal(game.state.players[0].hand[0], manor);
+    assert.deepEqual(manor, {...district("manor"), buildDiscount: 1});
+});
+
+test("restoring old piles clears stale effects and preserves the Wizard's current theft", () => {
+    const {game} = roleTurn("3_2", {targetHand: ["church"]});
+    emit(game, "host", "wizard-choose-player", 1);
+    emit(game, "host", "wizard-choose-card", 0);
+    const snapshot = JSON.parse(JSON.stringify(game.getSnapshot()));
+    snapshot.state.districtDeck = [{...district("temple"), wizard: true, buildDiscount: 1}];
+    snapshot.state.districtDiscard = [{...district("market"), wizard: true, instanceId: "district-90"}];
+    const restored = createRoom().game;
+    restored.setSnapshot(snapshot);
+    assert.deepEqual(restored.state.districtDeck, [{...district("temple"), buildDiscount: 1}]);
+    assert.deepEqual(restored.state.districtDiscard, cards("market"));
+    assert.equal(restored.state.nextDistrictId, 90);
+    assert.equal(restored.state.players[0].hand[0].wizard, true);
+});
+
 test("Seer deals a single card per nonempty hand and credits each manual or forced return exactly once", () => {
     const {game, messages} = roleTurn("3_3", {targetHand: ["temple", "church"]});
     game.state.players[2].hand = cards("market");
@@ -506,6 +558,24 @@ test("only the recipient sees which physical copy the Shaman returned, even afte
     assert.equal(recipient.shamanForbiddenKind, 5);
     assert.equal(restored.getSnapshot().state.shamanGiftPosition, undefined);
     assert.doesNotMatch(JSON.stringify(messages.filter(m => m.event === "state")), /shamanGift/);
+});
+
+test("immediately redrawing a Shaman gift clears its marker but keeps the player's color restriction", () => {
+    const {game, messages} = roleTurn("3_4", {targetHand: ["temple"]});
+    game.room.playerDistricts[1] = cards("flea_market");
+    roleChoice(game, "host", "shaman-target", 1);
+    roleChoice(game, "host", "shaman-card", 0);
+    roleChoice(game, "host", "shaman-return", 0);
+    assert.equal(privateState(messages, "player-1").shamanGiftIndex, 0);
+    emit(game, "host", "take-resources", "coins");
+    emit(game, "host", "end-turn");
+    emit(game, "player-1", "flea-market-action", 0, 0);
+
+    const recipient = privateState(messages, "player-1");
+    assert.deepEqual(recipient.hand, cards("temple"));
+    assert.equal(recipient.shamanGiftIndex, undefined);
+    assert.equal(recipient.shamanForbiddenKind, 5);
+    assert.equal(game.getSnapshot().state.shamanGiftPosition, undefined);
 });
 
 test("legacy snapshots recover a Shaman gift only while its position is still known", () => {

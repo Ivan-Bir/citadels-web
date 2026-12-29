@@ -39,6 +39,49 @@ for (const version of [1, 2]) {
     });
 }
 
+test("restoring a Philharmonic renames district references only and preserves mixed income", () => {
+    const {game} = playingRoom();
+    const saved = snapshotOf(game);
+    const legacy = "money_changers";
+    const card = {...district("philharmonic"), type: legacy};
+    const {room, state} = saved;
+    room.gameSetup.districts.unique = {[legacy]: 2};
+    room.playerNames.host = legacy;
+    room.playerDistricts[0] = [card, district("citadel")];
+    room.incomeAction = true;
+    room.rankEightAction = {role: "8_2", actor: legacy, district: legacy, offeredDistrict: legacy};
+    room.roleHistory["8_2"] = {
+        round: room.roundNumber, actor: legacy, rankEight: {...room.rankEightAction},
+        actions: [{type: "additional-build", district: legacy}], builds: [{district: legacy, paid: 6}],
+        districts: [{district: "mirror_hall", result: legacy}]
+    };
+    state.players[0].hand = [{...card, buildDiscount: 1}];
+    room.playerHand[0] = 1;
+    state.players[0].choose = [card];
+    state.players[0].shamanReturned = legacy;
+    state.districtDeck = [card];
+    state.districtDiscard = [{...district("museum"), exposition: [card]}];
+
+    const restored = createRoom().game;
+    restored.setSnapshot(JSON.parse(JSON.stringify(saved)));
+    const after = snapshotOf(restored);
+    const history = after.room.roleHistory["8_2"];
+    assert.deepEqual(after.room.gameSetup.districts.unique, {philharmonic: 2});
+    assert.equal(after.room.playerNames.host, legacy);
+    assert.equal(history.actor, legacy);
+    assert.equal(after.state.players[0].hand[0].buildDiscount, 1);
+    for (const id of [
+        after.room.playerDistricts[0][0].type, after.state.players[0].hand[0].type,
+        after.state.players[0].choose[0].type, after.state.players[0].shamanReturned,
+        after.state.districtDeck[0].type, after.state.districtDiscard[0].exposition[0].type,
+        after.room.rankEightAction.district, history.rankEight.offeredDistrict,
+        history.actions[0].district, history.builds[0].district, history.districts[0].result
+    ]) assert.equal(id, "philharmonic");
+    restored.userEvent("host", "mixed-income", [1, after.room.turnId]);
+    assert.equal(restored.room.playerGold[0], after.room.playerGold[0] + 1);
+    assert.equal(restored.room.playerHand[0], 2);
+});
+
 test("restoration preserves disabled, zero-duration and paused timers", t => {
     const {game} = playingRoom();
     t.after(() => game.clearTurnTimer());

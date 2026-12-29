@@ -30,13 +30,6 @@ export function siegeTargets(ctx, rival, drafting = false) {
     return options;
 }
 
-// One duel turn can include construction, military income and a raid.
-// Compare a cheaper build plus a raid with spending everything on either
-// action. Recheck the remaining actions when the real state arrives
-function mature(city) {
-    return city.map(card => card.type === "winery" && card.wineAge === 4 ? {...card, wineAge: 5} : card);
-}
-
 // The Chest pays its owner even if the owner ordered the destruction
 // Compare buying a better district now with keeping the extra city slot
 function cashChest(ctx, cash, coins, base) {
@@ -88,11 +81,11 @@ export function siege(ctx, cash = ctx.me.gold) {
             const left = line.gold - cost;
             const complete = ctx.final || api.getCityDistrictCount(line.city) >= room.citySize;
             // Wineries mature at the end of the closing round as well
-            const theirs = complete && changedStanding(ctx, other, mature(target?.city ?? other.city),
+            const theirs = complete && changedStanding(ctx, other, api.endRoundCity(target?.city ?? other.city),
                 target?.after.gold ?? other.gold);
             const relief = left === 0 ? api.getPoorHouseIncome(line.city) : 0;
             const balance = left + relief;
-            const own = {...projectedScore(ctx, complete ? mature(line.city) : line.city, line.hand, balance), gold: balance};
+            const own = {...projectedScore(ctx, complete ? api.endRoundCity(line.city) : line.city, line.hand, balance), gold: balance};
             const result = complete && Math.sign(compareStanding(own, theirs));
             if (!ctx.final && complete && result < 0) continue;
             const value = complete ? result * 100 + own.total - theirs.total :

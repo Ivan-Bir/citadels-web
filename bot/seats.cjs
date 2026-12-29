@@ -4,7 +4,7 @@ const nameGroups = [
     ["Wine", "Beer", "Vodka", "Whisky", "Gin", "Rum", "Tequila", "Brandy", "Vermouth", "Absinthe"],
     ["Kent", "Sobranie", "Parliament", "Camel", "Marlboro", "Winston", "Chesterfield", "Lucky Strike", "Davidoff", "Dunhill"],
     ["Moscow", "Lisbon", "Vatican City", "Thimphu", "Reykjavik", "Suva", "Tallinn", "Yerevan", "Muscat", "Quito"],
-    ["Трусость", "Нарциссизм", "Брезгливость", "Педантизм", "Зависть", "Алчность", "Тщеславие", "Коварство", "Злопамятность", "Лицемерие"],
+    null, // Индексы групп хранятся в снимках партий
     ["Adolf Hitler", "Stalin", "Trump", "Elon Musk", "Mozart", "Newton", "Durov", "Einstein", "Cleopatra", "Caesar",
         "Napoleon", "Leonardo da Vinci", "Marie Curie", "Nikola Tesla", "Galileo", "Darwin", "Frida Kahlo", "Picasso",
         "Shakespeare", "Dostoevsky", "Charlie Chaplin", "Marilyn Monroe", "Bruce Lee", "Freddie Mercury", "David Bowie",
@@ -17,10 +17,11 @@ const nameGroups = [
     ["ChatGPT", "Claude", "Grok", "DeepSeek", "Gemini", "Mistral", "Llama", "Qwen", "Kimi", "GigaChat"]
 ];
 
-const pick = names => names[Math.floor(Math.random() * names.length)];
+const activeGroups = nameGroups.flatMap((names, index) => names ? [index] : []);
+const pick = items => items[Math.floor(Math.random() * items.length)];
 
 function seatBot(room, state, slot) {
-    if (!room.botIds.length) state.botNameGroup = Math.floor(Math.random() * nameGroups.length);
+    if (!room.botIds.length || !nameGroups[state.botNameGroup]) state.botNameGroup = pick(activeGroups);
     const names = nameGroups[state.botNameGroup];
     const taken = new Set(Object.values(room.playerNames).map(name => name.trim().toLowerCase()));
     const available = names.filter(name => !taken.has(name.toLowerCase()));

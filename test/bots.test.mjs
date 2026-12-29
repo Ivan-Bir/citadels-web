@@ -740,7 +740,7 @@ test("round four Abbot collects both coins to build the Forge and leave no black
 
 test("Philharmonic Hall gives bots the split action and the full Patriarch draw, while preserving trade points", () => {
     for (const [role, source] of [["4_3", "manor"], ["5_4", "temple"], ["6_4", "market"], ["8_1", "prison"]]) {
-        const view = position({role, city: ["money_changers", source], gold: 6, hand: []});
+        const view = position({role, city: ["philharmonic", source], gold: 6, hand: []});
         Object.assign(view.room, {incomeAction: true, buildDistricts: 0});
         const move = decide(view);
         if (role === "6_4") {

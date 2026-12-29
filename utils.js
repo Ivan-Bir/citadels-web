@@ -26,8 +26,21 @@ const createDeck = (players, districtsFilter, basicCounts) => {
 
 const getUniqueDistricts = () => setup.uniqueIds.slice();
 
-// The supplied arrays own the cards; transfers consume them, preserving identity.
+// The discard source decides whether the permanent build discount survives
+const clearDistrictPlayState = card => {
+    delete card.wizard;
+    delete card.instanceId;
+    delete card.actionsUsed;
+    delete card.judicialUsed;
+    delete card.decoration;
+    delete card.wineAge;
+    delete card.poorHouseGold;
+    delete card.catacombsGold;
+};
+
+// Consume the source array and keep the same physical cards
 const discardDistrictCards = (state, cards) => {
+    cards.forEach(clearDistrictPlayState);
     state.districtDiscard.push(...cards.splice(0));
 };
 
@@ -136,7 +149,7 @@ const takeRandomCharacters = (deck, count, excluded = [], protectCrown = false, 
 };
 
 const utils = {districts, shuffle, createDeck, getUniqueDistricts,
-    discardDistrictCards, drawDistrictCards, drawCollectorCards, dealStartingHands, takeRandomCharacters};
+    clearDistrictPlayState, discardDistrictCards, drawDistrictCards, drawCollectorCards, dealStartingHands, takeRandomCharacters};
 
 if (typeof module === "object") module.exports = utils;
 else globalThis.CitadelsUtils = utils;

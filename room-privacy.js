@@ -20,8 +20,9 @@ function maskHistory(value, mask) {
     ]));
 }
 
-function maskMessage({text, datetime}) {
-    return {text, datetime, sender: "Участник"};
+// Keep the chat nickname independent of any seat or profile identifiers
+function publicChatMessage({text, datetime, sender}) {
+    return {text, datetime, sender};
 }
 
 function maskedRoom(room, viewer, aliases) {
@@ -45,8 +46,8 @@ function maskedRoom(room, viewer, aliases) {
         roleHistory: maskHistory(room.roleHistory, mask),
         rankEightAction: maskHistory(room.rankEightAction, mask),
         authUsers: {}, playerAvatars: {}, userVoice: {}, userMuteSelf: {},
-        chatLastMessages: (room.chatLastMessages || []).map(maskMessage)
+        chatLastMessages: (room.chatLastMessages || []).map(publicChatMessage)
     };
 }
 
-module.exports = {maskedRoom, publicId, resolveTarget, maskMessage, maskHistory};
+module.exports = {maskedRoom, publicId, resolveTarget, publicChatMessage, maskHistory};

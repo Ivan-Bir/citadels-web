@@ -981,10 +981,9 @@ function targetInterest(ctx, p, role) {
 // The Assassin acts before the Magician. Estimate how many cards will still
 // be exposed after our own planned construction and a possible build by Mage.
 function handProtection(ctx) {
-    const {me, room, rivals, api} = ctx;
-    const {resource, build} = resourcePlan(ctx);
-    const drawn = !room.tookResource && resource === "card"
-        ? (api.countDistricts(me.city, "library") ? api.getResourceCardCount(me.city, ctx.setup.rules) : 1) : 0;
+    const {me, room, rivals} = ctx;
+    const {resource, build, keptCards} = resourcePlan(ctx);
+    const drawn = !room.tookResource && resource === "card" ? keptCards : 0;
     const count = (build?.hand.length ?? me.cards) + drawn;
     return mage => {
         const others = rivals.filter(p => p !== mage);

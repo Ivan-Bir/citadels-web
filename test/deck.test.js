@@ -136,6 +136,21 @@ test("discard appends existing card objects, consumes its source and is safe to 
     assert.deepEqual(state.districtDiscard, [previous, first, second]);
 });
 
+test("discard clears the former building's state before the card can be drawn again", () => {
+    const state = {districtDeck: [], districtDiscard: []};
+    const effects = {
+        winery: {wineAge: 5, decoration: 1},
+        poor_house: {poorHouseGold: 1},
+        catacombs: {catacombsGold: 0, actionsUsed: {catacombs: 2}},
+        judicial_chamber: {judicialUsed: true},
+        laboratory: {actionsUsed: {laboratory: 2}}
+    };
+    const expected = createDeck(4, Object.keys(effects), {});
+    const cards = expected.map((card, index) => ({...card, ...effects[card.type], instanceId: "district-" + (index + 1)}));
+    discardDistrictCards(state, cards);
+    assert.deepEqual(state.districtDiscard, expected);
+});
+
 test("invalid draw counts do not alter either populated pile", () => {
     for (const count of [-1, .5, NaN, Infinity, "2", null, undefined, true, Number.MAX_SAFE_INTEGER + 1]) {
         const state = {districtDeck: [{id: "top"}], districtDiscard: [{id: "discard"}]};
