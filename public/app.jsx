@@ -71,6 +71,11 @@ function setupValueClass(value, standard) {
 }
 
 class Player extends React.Component {
+    canGiveHost() {
+        const {data, id} = this.props;
+        return data.userId === data.hostId && data.userId !== id && CitadelsSetup.canReceiveHost(data, id);
+    }
+
     render() {
         const
             data = this.props.data,
@@ -100,7 +105,7 @@ class Player extends React.Component {
                                 onClick={() => this.props.handlePlayerJoin(this.props.slot)}>Занять</div>))}
                 {(hasPlayer && (isHost || data.hostId === id))
                     ? (<div className="player-host-controls">
-                        {isHost && data.userId !== id && !isBot ?
+                        {this.canGiveHost() ?
                             (<i className="material-icons host-button"
                                 title="Give host"
                                 onClick={(evt) => game.handleGiveHost(id, evt)}>

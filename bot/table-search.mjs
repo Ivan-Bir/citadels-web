@@ -1,4 +1,5 @@
 import { transfer } from "./transfer.mjs";
+import { houseDiscard, knownHouseDiscard } from "./observations.mjs";
 import { team } from "./team.mjs";
 import { incoming } from "./guard.mjs";
 import { distributionValue } from "./tactics.mjs";
@@ -46,10 +47,13 @@ function model(ctx, protectedDiscards) {
     }
     // A player cannot see the random discard. Sum over all ways that
     // the seats before us could have left exactly the observed offer
+    const house = houseDiscard(room);
+    const forced = knownHouseDiscard(ctx, house);
     let prior = [];
     for (const k of members[missing]) {
         const id = roles[rankIndex(k)];
-        if (protectedDiscards.includes(id) || (setup.rules.preventRoyalDiscard && ["4_1", "4_3"].includes(id)))
+        if (forced && id !== forced) continue;
+        if (!house && (protectedDiscards.includes(id) || (setup.rules.preventRoyalDiscard && ["4_1", "4_3"].includes(id))))
             continue;
         // The first player has full information about the discarded card
         prior.push({ mass: 1, rest: pool ^ k, held: 0, who: [], t1: [], t2: [] });

@@ -14,7 +14,7 @@ import {effectiveDraw, emptyHandFinish, finishingDraw, frameworkDraw, frameworkI
 import {drawOdds, unseenDistricts} from "./draw.mjs";
 import {drawChoice, drawResource, magicianPlan, marketUpgrade} from "./draw-plan.mjs";
 import {weakCards} from "./opening.mjs";
-import {buildLimit, grossIncome, retained, incomeKind, possibleRoles, rivalCanAct} from "./characters.mjs";
+import {banditRecipient, buildLimit, grossIncome, retained, incomeKind, possibleRoles, rivalCanAct} from "./characters.mjs";
 import {rivalCard, wizardCard, wizardFinish, wizardTargets} from "./wizard.mjs";
 import {spyTarget} from "./spy.mjs";
 import {philharmonicIncome} from "./philharmonic.mjs";
@@ -863,15 +863,47 @@ function catacombs(ctx) {
     return command("catacombs-action", [me.city.indexOf(available[0])], "Получить монету из запаса Катакомб");
 }
 
+// The offered building is already in the builder's public city. Ownership,
+// the refund and the tax are resolved only after the Magistrate replies
+function acceptWarrant(ctx, card) {
+    const {api, room, player, me, setup} = ctx;
+    if (!card || player.trueMagistrated !== room.currentCharacter ||
+        !api.canAddDistrict(me.city, card.type, setup.rules, {ignoreLimit: setup.rules.magistrateOverLimit})) return false;
+    if (!ctx.final) return true;
+    const builder = ctx.rivals.find(p => p.slot === room.targetSlot);
+    if (!builder) return false;
+    const role = room.currentCharacter;
+    const paid = room.roleHistory?.[role]?.builds?.at(-1)?.paid ?? 0;
+    const refund = retained({...ctx, me: builder}, paid);
+    const taxable = room.characterInGame[8] === "9_3" && role !== "9_3";
+    const afterTax = gold => taxable && gold ? gold - 1 : gold;
+    function outcome(take) {
+        // The Alchemist also recovers the payment when the warrant is declined
+        const returned = take || role === "6_2";
+        const shared = returned ? paid - refund : 0;
+        const next = withBanditGain(ctx, shared);
+        const ownCity = take ? [...me.city, card.type === "winery" ? {...card, wineAge: 0} : card] : me.city;
+        const balance = me.gold + (shared && banditRecipient(room) === me.slot ? shared : 0);
+        const gold = take ? afterTax(balance) : balance;
+        const own = {...projectedScore(ctx, api.endRoundCity(ownCity), player.hand, gold), gold};
+        const city = take ? builder.city.slice(0, -1) : builder.city;
+        const cash = (take ? builder.gold : afterTax(builder.gold)) + (returned ? refund : 0);
+        const other = changedStanding(ctx, builder, api.endRoundCity(city), cash);
+        if (take && builder.slot !== room.ender && !builder.left && api.getCityDistrictCount(city) < room.citySize)
+            other.total -= setup.rules.bonuses.otherCities;
+        return margin(next, own, builder, other);
+    }
+    const yes = outcome(true), no = outcome(false);
+    return yes.result !== no.result ? yes.result > no.result : yes.lead >= no.lead;
+}
+
 export function play(ctx, draft) {
     const {player, room, rivals, me} = ctx;
     switch (player.action) {
         case "magistrate-open": {
             const card = room.playerDistricts[room.targetSlot]?.at(-1);
-            const legal = card && ctx.api.canAddDistrict(me.city, card.type, ctx.setup.rules,
-                {ignoreLimit: ctx.setup.rules.magistrateOverLimit});
-            return command("magistrate-open", [legal && player.trueMagistrated === room.currentCharacter ? "yes" : "no"],
-                "Проверить подлинность ордера и допустимость конфискации");
+            return command("magistrate-open", [acceptWarrant(ctx, card) ? "yes" : "no"],
+                "Проверить ордер и сравнить итог обоих городов после конфискации и отказа");
         }
         case "blackmailed-response": return blackmailResponse(ctx);
         case "blackmailed-open":

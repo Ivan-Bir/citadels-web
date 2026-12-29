@@ -1,3 +1,5 @@
+import {playMatch} from "../bot/tools/bot-match.mjs";
+import {serverFactory} from "../bot/server-strategy.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {createBotClient} from "../bot/client.mjs";
@@ -400,4 +402,21 @@ test("the same public triple can hide different targets, but a decisive warrant 
     ctx.closest = 1;
     ranked[0].holders[0].ready = true;
     assert.ok(sample().every(ids => ids[0] === "6_4"));
+});
+
+test("a Navigator can receive a decoy but never the genuine warrant, including a predicted duel attack", () => {
+    const config = api.getDefaultSetup(2);
+    config.characters[0] = "1_3";
+    config.characters[6] = "7_2";
+    let decoys = 0, calls = 0;
+    for (const seed of [1, 13, 38]) {
+        playMatch({players: 2, config, seed, factories: [serverFactory, serverFactory], onDecision(move) {
+            if (move.event !== "magistrate-character") return;
+            calls++;
+            assert.equal(new Set(move.args).size, 3);
+            assert.notEqual(move.args[0], "7_2");
+            if (move.args.includes("7_2")) decoys++;
+        }});
+    }
+    assert.ok(calls > 0 && decoys > 0);
 });

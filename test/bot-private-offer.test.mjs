@@ -130,3 +130,77 @@ for (const [role, action, event, args] of roles) for (const possessed of [false,
         host("abort-game");
     });
 }
+
+for (const replacement of ["human", "new bot", "same bot"]) {
+    test("draft recovery checks the owner of an inspected slot: " + replacement, async t => {
+        t.mock.timers.enable({apis: ["setTimeout", "Date"], now: 1800000000000});
+        let seed = 99;
+        t.mock.method(Math, "random", () => (seed = seed * 16807 % 2147483647) / 2147483647);
+        const {game, messages} = support.createRoom(0);
+        const {state, room} = game;
+        const send = (id, event, ...args) => game.userEvent(id, event, args);
+        const host = (...args) => send(room.hostId, ...args);
+        for (const userId of ["host", "next", "owner", "a", "b"]) game.userJoin({userId, userName: userId});
+        host("add-bot");
+        ["owner", "a", "b"].forEach((user, i) => send(user, "players-join", i + 1));
+        const config = api.getDefaultSetup(4);
+        config.characters[2] = "3_2";
+        host("start-game", config.characters, config.districts.unique, null, support.timer, config.districts.basic);
+        await settle();
+        const latest = () => wire(messages.findLast(m => m.event === "bot-task").data);
+        async function act(event, ...args) {
+            const before = room.stateRevision;
+            const user = room.playerSlots[room.currentPlayer];
+            if (room.botIds.includes(user)) {
+                host("bot-answer", latest().id, event, args);
+                t.mock.timers.tick(6000);
+            } else send(user, event, ...args);
+            await settle();
+            assert.notEqual(room.stateRevision, before, event);
+        }
+        assert.equal(room.king, 0);
+        for (const role of ["3_2", "5_1", "6_1", "7_1"])
+            await act("take-character", state.characterDeck.indexOf(role));
+        await act("take-resources", "coins");
+        await act("wizard-choose-player", 1);
+        // A temporary bot takes the seat while the Wizard is inspecting it
+        host("toggle-lock");
+        send("owner", "spectators-join");
+        host("add-bot", 1, room.stateRevision);
+        await settle();
+        const job = latest();
+        const plan = createPlanner(api, rules);
+        host("bot-recover", job.id);
+        const response = plan(job, wire(messages.at(-1).data.frames));
+        assert.equal(response.event, "rate-offer");
+        await act(response.event, ...response.args);
+        await act("end-turn");
+        for (let slot = 1; slot < 4; slot++) {
+            await act("take-resources", "coins");
+            await act("end-turn");
+        }
+        const cards = state.players[1].hand.map(c => c.type);
+        assert.equal(cards.length, 3);
+        assert.deepEqual(latest().view.knownHands[1], cards);
+        await act("take-character", 0);
+        if (replacement !== "same bot") {
+            host("remove-player", room.playerSlots[1]);
+            if (replacement === "human") send("owner", "players-join", 1);
+            else host("add-bot", 1, room.stateRevision);
+        }
+        host("give-host", "next");
+        await settle();
+        for (let i = 1; i < 4; i++) await act("take-character", 0);
+        const task = latest(), cold = createPlanner(api, rules);
+        assert.equal(cold(task).recover, true);
+        host("bot-recover", task.id);
+        const packet = messages.at(-1);
+        assert.equal(packet.target, "next");
+        assert.equal(packet.event, "bot-history");
+        const frames = wire(packet.data.frames);
+        assert.equal(frames.length, 1);
+        assert.deepEqual(frames[0].view.knownHands[1], replacement === "same bot" ? cards : undefined);
+        assert.equal(cold(task, frames).event, "kill-character");
+        host("abort-game");
+    });
+}

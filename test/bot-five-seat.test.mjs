@@ -3,7 +3,8 @@ import test from "node:test";
 import api from "../public/setup.js";
 import support from "../test-support/game.cjs";
 import {serverFactory} from "../bot/server-strategy.mjs";
-import {adaptiveFactories} from "../bot/strategies.mjs";
+import {adaptiveFactories, expertFactory, expertModels} from "../bot/strategies.mjs";
+import rules from "../public/rules.js";
 import {distribution, planAttack} from "../bot/read-table.mjs";
 import {bit} from "../bot/network.mjs";
 import {context} from "../bot/position.mjs";
@@ -154,4 +155,62 @@ test("Bandit share values separate receipts, not the Moneylender's trade points"
     const merchant = ctx.rivals.find(p => p.slot === 2);
     merchant.city = cards("tavern trading_post market docks harbor");
     assert.equal(planAttack(ctx).args[2], "7_2");
+});
+
+test("every simulated first completion ends the round and awards the public tie-break winner", () => {
+    const v = race();
+    const simulations = [];
+    const models = expertModels({createSimulation(random) {
+        const game = rules.createSimulation(random);
+        simulations.push(game.room);
+        return game;
+    }});
+    expertFactory(api, models).decide(v);
+    const completed = simulations.filter(room => Object.values(room.playerDistricts)
+        .some(city => api.getCityDistrictCount(city) >= room.citySize));
+    assert.ok(completed.length);
+    for (const room of completed) {
+        assert.equal(room.phase, 0);
+        assert.equal(room.gameEndReason, "completed");
+        assert.equal(room.roundNumber, v.room.roundNumber);
+        assert.ok(room.ender != null);
+        const {bonuses} = room.playerScoreDetails[room.ender];
+        assert.equal(bonuses.find(b => b.id === "first_city")?.points, v.setup.rules.bonuses.firstCity);
+        let winners = Object.keys(room.playerDistricts).map(Number);
+        for (const score of [i => room.playerScore[i], i => room.playerDistricts[i].reduce((n, c) => n + c.cost, 0),
+            i => room.playerGold[i]]) {
+            const max = Math.max(...winners.map(score));
+            winners = winners.filter(i => score(i) === max);
+        }
+        assert.deepEqual(room.winnerPlayers, winners);
+        for (const slot of winners) assert.equal(room.playerScore[slot], room.playerScoreDetails[slot].total);
+    }
+});
+
+test("a scheduled King missing from the open discard was taken by the House, not the crown", () => {
+    const v = observation(1, ["", "", "", "conspirators_house", ""], [3, 2, 2, 2, 2],
+        [4, 4, 4, 4, 4], [0, 0, 0, 6, 0]);
+    Object.assign(v.setup.rules, {predictableDiscard: true, preventRoyalDiscard: true});
+    v.setup.districts.unique.conspirators_house = 1;
+    Object.assign(v.room, {phase: 1, king: 0, turnId: 15, roundNumber: 4, characterFace: ["6_1"],
+        playerCharacter: [[0], [], [], [], []], districtDeckCount: 45, districtDiscardCount: 0,
+        roleHistory: {"8_1": {round: 3, districts: [{district: "conspirators_house"}]}}});
+    Object.assign(v.player, {hand: cards("market prison tavern harbor"), action: "choose",
+        choose: ["1_1", "2_1", "3_1", "5_1", "8_1"]});
+    const bot = serverFactory(api), memory = {};
+    const {ranking} = bot.decide(v, memory, "2_1");
+    for (const {table} of ranking) {
+        assert.ok(table.paths.length);
+        for (const {who} of table.paths) {
+            assert.equal(who[0], bit("7_1"));
+            assert.ok(!who.includes(bit("4_1")));
+        }
+    }
+    assert.deepEqual(memory.draft.hiddenDiscards, ["4_1"]);
+    Object.assign(v.room, {phase: 2, currentCharacter: "2_1", turnId: 16,
+        playerCharacter: [[0], ["2_1"], [0], [0], [0]]});
+    Object.assign(v.player, {character: ["2_1"], action: "thief-action", choose: null});
+    const move = bot.decide(v, memory);
+    assert.equal(move.event, "rob-character");
+    assert.notEqual(move.args[0], "4_1");
 });

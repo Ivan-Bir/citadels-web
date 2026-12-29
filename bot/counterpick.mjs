@@ -1,7 +1,7 @@
 import {draftBoard, choiceFeatures, pairFeatures, privateCards} from "./draft-features.mjs";
 import {bit, bits, mask, members, rankIndex, decodeNetwork, prepare, probabilities} from "./network.mjs";
 import {choose, strike, pair} from "./duel-policy-weights.mjs";
-import {rivalCanAct} from "./characters.mjs";
+import {buildLimit, rivalCanAct} from "./characters.mjs";
 
 const pickModel = decodeNetwork(choose);
 const targetModel = decodeNetwork(strike);
@@ -65,6 +65,8 @@ function opponentPolicy(board) {
 // indistinguishable branches. An attack cannot react to a hidden ban
 function evaluateOffer(ctx, board, policy) {
     const roles = ctx.room.characterInGame;
+    // A non-builder can hold a decoy but cannot trigger a confiscation
+    const canHit = roles.map(role => roles[0] !== "1_3" || buildLimit(role) > 0);
     const score = prepare(roundModel, [...board, ...privateCards(ctx.api, ctx.setup, ctx.me, ctx.player.hand)]);
     const cache = new Map();
     function evaluate(ours, theirs, hit) {
@@ -90,15 +92,16 @@ function evaluateOffer(ctx, board, policy) {
                 for (const k of members[theirs]) gains[rankIndex(k)] += p * (evaluate(ours, theirs, k) - raw);
             } else if (theirs & 1) {
                 const risk = policy(8, available, first, opener, second, ban);
-                for (const k of members[ours]) sum += 1.3 * p * (risk[k] ?? 0) * (evaluate(ours, theirs, -k) - raw);
+                for (const k of members[ours]) if (canHit[rankIndex(k)])
+                    sum += 1.3 * p * (risk[k] ?? 0) * (evaluate(ours, theirs, -k) - raw);
             }
         }
         let named, bonus = -Infinity;
-        for (let i = 0; i < 8; i++) if (odds[i] > 0 && gains[i] > bonus) {
+        for (let i = 0; i < 8; i++) if (canHit[i] && odds[i] > 0 && gains[i] > bonus) {
             bonus = gains[i];
             named = i;
         }
-        return {value: (sum + bonus) / mass, attack: branches[0].ours & 1 ? roles[named] : undefined,
+        return {value: (sum + (named == null ? 0 : bonus)) / mass, attack: branches[0].ours & 1 ? roles[named] : undefined,
             odds: [...odds].map(p => Math.round(100 * p / mass))};
     };
 }
@@ -218,6 +221,7 @@ export function counterpick(ctx, ranking) {
 export function predictedTarget(ctx, decision) {
     const plan = ctx.duel?.savedPlan;
     if (!plan?.attack || !["kill-character", "bewitch-character", "magistrate-character"].includes(decision.event) ||
+        decision.event === "magistrate-character" && buildLimit(plan.attack) <= 0 ||
         !decision.weights?.some(item => item.role === plan.attack) || !rivalCanAct(ctx, plan.attack)) return decision;
     const args = [plan.attack, ...decision.args.filter(r => r !== plan.attack)].slice(0, decision.args.length);
     return {...decision, args, prediction: plan, reason: "Сравнить вероятные пары ролей и эффект попадания"};

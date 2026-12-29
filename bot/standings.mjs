@@ -11,13 +11,13 @@ export function publicStanding(p) {
 
 // Preserve existing bonuses unrelated to the district, including points
 // already earned by the Moneylender. No assumption about a secret vault
-export function changedStanding(ctx, p, city, gold, cards = p.cards) {
-    const score = (districts, balance, count) => ctx.api.calculateDistrictScore(districts, {
-        gold: balance, handCount: count, crowned: ctx.room.king === p.slot,
+export function changedStanding(ctx, p, city, gold, cards = p.cards, king = ctx.room.king) {
+    const score = (districts, balance, count, crown) => ctx.api.calculateDistrictScore(districts, {
+        gold: balance, handCount: count, crowned: crown === p.slot,
         allColorsBonus: ctx.setup.rules.bonuses.allColors
     });
     return {gold, nominal: city.reduce((sum, c) => sum + c.cost, 0),
-        total: p.points + score(city, gold, cards) - score(p.city, p.gold, p.cards)};
+        total: p.points + score(city, gold, cards, king) - score(p.city, p.gold, p.cards, ctx.room.king)};
 }
 
 // Apply only future transfers. The public score already contains all
@@ -36,6 +36,14 @@ export function withBanditGain(ctx, gold, cards = 0) {
 export function endRoundStanding(ctx, p, city = p.city, gold = p.gold) {
     const final = ctx.api.endRoundCity(city);
     return final === p.city && gold === p.gold ? publicStanding(p) : changedStanding(ctx, p, final, gold);
+}
+
+// A shared first place is preferable to a loss, but an outright win
+// still beats it. Include the recipient when pricing a confiscation
+export function endRoundResult(ctx, own, recipient) {
+    const worst = Math.min(...ctx.rivals.map(p => compareStanding(own,
+        recipient && ctx.room.playerCharacter[p.slot].includes("1_3") ? recipient : endRoundStanding(ctx, p))));
+    return worst > 0 ? 1 : worst === 0 ? 0.5 : 0;
 }
 
 // After an earlier rank the same reply is possible if every intervening

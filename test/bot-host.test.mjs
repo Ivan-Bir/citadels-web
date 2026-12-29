@@ -289,3 +289,52 @@ test("a missing reply is retried and a replacement inherits the seat but no plan
     assert.deepEqual(replacement.view.knownHands, {});
     assert.deepEqual(replacement.view.player.character, [first.view.player.choose[0]]);
 });
+
+for (const hidden of [false, true]) test("only connected humans can take over during a bot turn, hidden=" + hidden, async t => {
+    const {game, room, messages, state, send, latest, answer, join, tasks} = await table(t, 5, hidden);
+    const view = id => wire(messages.findLast(m => m.event === "state" &&
+        (m.target === id || m.target?.has?.(id))).data);
+    const seat = (room.currentPlayer + 2) % 5;
+    send("host", "remove-player", view("host").playerSlots[seat]);
+    if (room.teamsLocked) send("host", "toggle-lock");
+    send("next", "players-join", seat);
+    assert.equal(room.playerSlots[seat], "next");
+    const alias = view("host").playerSlots[seat];
+    game.userLeft("next");
+    await settle();
+    const task = latest(), revision = room.stateRevision;
+    send("host", "give-host", alias);
+    await settle();
+    assert.equal(room.hostId, "host");
+    assert.equal(room.stateRevision, revision);
+    assert.equal(latest().id, task.id);
+    assert.equal(api.canReceiveHost(view("host"), alias), false);
+    answer("host", task);
+    t.mock.timers.tick(1600);
+    await settle();
+    assert.equal(Object.keys(state.characterRoles).length, 1);
+    join("next");
+    await settle();
+    assert.equal(api.canReceiveHost(view("host"), alias), true);
+    send("host", "give-host", alias);
+    await settle();
+    assert.equal(room.hostId, "next");
+    assert.equal(tasks().at(-1).target, "next");
+    const observer = view("next").spectators.find(id => id === "viewer" || id === state.playerAliases?.viewer);
+    assert.equal(api.canReceiveHost(view("next"), observer), true);
+    send("next", "give-host", observer);
+    await settle();
+    assert.equal(room.hostId, "viewer");
+    assert.equal(tasks().at(-1).target, "viewer");
+});
+
+test("lobbies and active human-only games retain the previous transfer rules", () => {
+    for (const inGame of [false, true]) {
+        const {game} = inGame ? support.playingRoom() : support.createRoom();
+        if (!inGame) game.userEvent("host", "add-bot", []);
+        game.userLeft("player-1");
+        assert.equal(game.room.playerSlots[1], "player-1");
+        game.userEvent("host", "give-host", ["player-1"]);
+        assert.equal(game.room.hostId, "player-1");
+    }
+});

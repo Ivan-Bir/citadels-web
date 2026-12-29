@@ -127,6 +127,15 @@ export function houseDiscard(room) {
         h?.round === room.roundNumber - 1 && h.districts?.some(d => d.district === "conspirators_house"));
 }
 
+// A scheduled role would be face up if any open slot remains.
+// Its absence there proves the House took it before the ordered draw
+export function knownHouseDiscard({room, setup}, house = houseDiscard(room)) {
+    if (!house || !setup.rules.predictableDiscard || !room.characterFace.length) return;
+    const roles = room.characterInGame;
+    const scheduled = roles[(room.roundNumber - 1) % roles.length];
+    if (!room.characterFace.includes(scheduled)) return scheduled;
+}
+
 // The first normal construction consumes the warrant even if the Magistrate
 // cannot accept it. Sacrifices and restorations bypass that check entirely
 function checkedBuild(history) {
@@ -202,6 +211,8 @@ export function draftDiscards({room, player, setup}, firstPick, players) {
     // prevents us from carrying the draft tree into the turn
     const excluded = house || room.characterInGame.length > players + 1
         ? missing.filter(r => !room.characterFace.includes(r)) : [];
+    const forced = knownHouseDiscard({room, setup}, house);
+    if (forced && !excluded.includes(forced)) excluded.push(forced);
     const scheduled = setup.rules.predictableDiscard && room.characterInGame[(room.roundNumber - 1) % room.characterInGame.length];
     return {house, excluded, randomDiscards: house ? [] : missing.filter(r => r !== scheduled)};
 }

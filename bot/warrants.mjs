@@ -1,5 +1,5 @@
 import {buildLimit, characterRules} from "./characters.mjs";
-import {changedStanding, compareStanding, publicStanding} from "./standings.mjs";
+import {changedStanding, endRoundResult, endRoundStanding} from "./standings.mjs";
 import {openingValue} from "./opening.mjs";
 import {theaterValue} from "./production.mjs";
 import {privateDraw} from "./bluff.mjs";
@@ -182,7 +182,8 @@ export function warrantRisk(ctx, threat, node, card, priority, payment, discard)
         return {chance: 0};
     const city = [...holder.city, card];
     const tax = holder.gold && room.characterInGame.includes("9_3") ? 1 : 0;
-    const result = changedStanding(ctx, holder, city, holder.gold - tax);
+    const result = ctx.final ? endRoundStanding(ctx, holder, city, holder.gold - tax)
+        : changedStanding(ctx, holder, city, holder.gold - tax);
     const closes = holder.left > 0 && api.getCityDistrictCount(city) >= room.citySize;
     if (closes) result.total += setup.rules.bonuses[ctx.final ? "otherCities" : "firstCity"];
     const gain = Math.max(0, result.total - holder.points);
@@ -216,24 +217,15 @@ export function warrantRisk(ctx, threat, node, card, priority, payment, discard)
         tax: node.gold > payment && room.characterInGame.includes("9_3") ? 1 : 0};
 }
 
-// In a final round compare the three outcomes on the same scale. The
-// Moneylender may still collect after the Magistrate has taken the card
-function finalOutcome(ctx, city, score, gold, recipient) {
-    const income = ctx.room.currentCharacter === "6_4" && ctx.room.incomeAction
-        ? ctx.api.getColorIncome(city, 6) : 0;
-    const own = {...score, total: score.total + income, gold};
-    const worst = Math.min(...ctx.rivals.map(p => compareStanding(own,
-        recipient && ctx.room.playerCharacter[p.slot].includes("1_3") ? recipient : publicStanding(p))));
-    return worst > 0 ? 1 : worst === 0 ? 0.5 : 0;
-}
-
 export function capturedOutcome(ctx, node, projectedScore) {
     const risk = node.warrant;
     const city = risk.recovery?.city ?? node.city.toSpliced(node.city.indexOf(risk.card), 1);
     const gold = risk.recovery?.gold ?? (node.gold + node.refund + risk.tax +
         (ctx.room.currentCharacter === "6_2" ? 0 : risk.payment));
-    const score = risk.recovery?.score ?? projectedScore(ctx, city, node.hand, gold);
-    return {score, gold, result: finalOutcome(ctx, city, score, gold, risk.result)};
+    const score = risk.recovery?.score ?? projectedScore(ctx, ctx.final ? ctx.api.endRoundCity(city) : city, node.hand, gold);
+    const income = ctx.room.currentCharacter === "6_4" && node.canCollect ? ctx.api.getColorIncome(city, 6) : 0;
+    const standing = risk.recovery?.standing ?? {total: score.total + income, nominal: score.nominal, gold};
+    return {score, gold, standing, result: endRoundResult(ctx, standing, risk.result)};
 }
 
 export function priceWarrant(ctx, root, node, projectedScore) {
@@ -255,13 +247,12 @@ export function priceWarrant(ctx, root, node, projectedScore) {
             node.priority -= 10 * risk.chance;
         return;
     }
-    const pass = finalOutcome(ctx, root.city, root.score, root.gold);
-    const success = finalOutcome(ctx, node.city, node.score, node.gold + node.refund + node.relief);
+    const pass = root.result, success = node.result;
     let expected = success;
     if (risk?.chance) {
-        const {score, result: failure} = capturedOutcome(ctx, node, projectedScore);
+        const {standing, result: failure} = capturedOutcome(ctx, node, projectedScore);
         expected += risk.chance * (failure - success);
-        node.priority += risk.chance * (score.total - node.score.total);
+        node.priority += risk.chance * (standing.total - node.standing.total);
     }
     // A safe loss cannot outrank a chance to win. Do not risk a win
     // already in hand merely to increase the number of printed points

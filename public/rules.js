@@ -27,6 +27,11 @@
             "district-peek", "shaman-card", "shaman-return", "shaman-keep"].includes(player.action);
     }
 
+    // Simulations enter at the draft without running the lobby's startGame
+    function freshResult() {
+        return {ender: null, gameEndReason: null, winnerPlayer: null, winnerPlayers: []};
+    }
+
     function install(hostId, random, {
         publish = ignore, sendGameSetup = ignore, sendSlot = ignore, sendStateSlot = ignore,
         updateState = ignore, onStart = ignore, onEnd = ignore, onWin = ignore,
@@ -61,9 +66,7 @@
             playerScoreDetails: {},
             districtDeckCount: 0,
             districtDiscardCount: 0,
-            gameEndReason: null,
-            winnerPlayer: null,
-            winnerPlayers: []
+            ...freshResult()
         };
         this.room = room;
         const state = {
@@ -389,10 +392,7 @@
                             delete state.players[slot];
                     });
 
-                    room.ender = null;
-                    room.gameEndReason = null;
-                    room.winnerPlayer = null;
-                    room.winnerPlayers = [];
+                    Object.assign(room, freshResult());
                     room.tax = 0;
                     state.maxDistricts = setupConfig.getCitySize(state.playersCount, setup.rules);
                     room.citySize = state.maxDistricts;

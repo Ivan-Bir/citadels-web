@@ -1,4 +1,4 @@
-import { income } from "./characters.mjs";
+import { buildLimit, income } from "./characters.mjs";
 import { changedStanding } from "./standings.mjs";
 import { firstBuilds } from "./plans.mjs";
 export function distributionValue(ctx, option) {
@@ -51,7 +51,7 @@ function warrants(ctx) {
             decoy += w * (1.1 - suppression) * premium * (expected + 1);
         }
         if (role === "6_4" || role === "7_4" || role === "3_1") decoy += 0.55;
-        if (role === "7_2" || role === "9_4") actual = 0;
+        if (buildLimit(role) <= 0) actual = 0;
         return { role, actual, decoy };
     });
     if (!scored.some((t) => t.actual > 0) || scored.length < 3) return;

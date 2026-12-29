@@ -1,6 +1,8 @@
 import {cardValue, usableCards} from "./position.mjs";
 import {goldUtility, income} from "./economy.mjs";
 import {plan} from "./plans.mjs";
+import {retained} from "./characters.mjs";
+import {changedStanding, endRoundResult, withBanditGain} from "./standings.mjs";
 
 // Compare the payment against the same turn without it. An unknown card
 // can replenish the hand, but cannot fund a particular build in advance.
@@ -40,18 +42,41 @@ export function crownTerms(ctx, actor, recipient, closing, threatSlot) {
     return {nextPick, access, risk: risk + tempo};
 }
 
+// Compare the best guaranteed finish after each transfer. The crown
+// moves before construction. Only a coin can fund a known district
+function closingResult(ctx, recipient, payment, budget, limit) {
+    const {api, room} = ctx;
+    const king = recipient.slot;
+    const rivals = ctx.rivals.map(p => {
+        if (p.slot !== king && p.slot !== room.king) return p;
+        const gold = p.gold - Number(p.slot === king && payment === "coin");
+        const cards = p.cards - Number(p.slot === king && payment === "card");
+        const {total} = changedStanding(ctx, p, p.city, gold, cards, king);
+        return {...p, gold, cards, points: total};
+    });
+    const gross = room.tookResource ? 0 : api.getResourceGold(ctx.me.city, ctx.setup.rules);
+    const coins = retained(ctx, gross);
+    const next = withBanditGain({...ctx, room: {...room, king}, rivals}, gross - coins);
+    const gold = budget + coins + Number(payment === "coin");
+    const line = plan(next, gold, "4_2", limit, coins, {
+        budgetedIncome: room.incomeAction ? income(ctx, "4_2") : 0, includePass: true
+    });
+    const maps = payment === "card" ? api.countDistricts(line.city, "map_room") : 0;
+    if (!maps) return line.result;
+    return endRoundResult(next, {...line.standing, total: line.standing.total + maps});
+}
+
 export function emperorChoice(ctx, {collect = true, limit = ctx.room.buildDistricts,
     budget = ctx.me.gold + (ctx.room.incomeAction ? income(ctx, "4_2") : 0)} = {}) {
     const {me, room, api, rivals} = ctx;
     const values = collect ? paymentValues(ctx, budget, limit) : null;
     const candidates = rivals.filter(p => p.slot !== room.king);
-    const canCollect = collect && candidates.some(p => p.gold || p.cards);
     let best;
     for (const p of candidates) {
         const payments = [];
         if (collect && p.gold) payments.push("coin");
         if (collect && p.cards) payments.push("card");
-        if (!canCollect) payments.push(null);
+        if (!payments.length) payments.push(null);
         for (const payment of payments) {
             const build = payment === "coin" ? values.extra : values?.current;
             const closing = ctx.final || build?.score.citySize >= room.citySize;
@@ -60,8 +85,10 @@ export function emperorChoice(ctx, {collect = true, limit = ctx.room.buildDistri
             const denied = closing && payment ? api.countDistricts(p.city,
                 payment === "coin" ? "imperial_treasury" : "map_room") : 0;
             const score = resource + access - risk + denied;
-            if (!best || score > best.score || score === best.score && p.strength < best.strength)
-                best = {slot: p.slot, payment, nextPick, resource, access, risk, score, strength: p.strength};
+            const result = ctx.final && collect ? closingResult(ctx, p, payment, budget, limit) : 0;
+            if (!best || result > best.result || result === best.result &&
+                (score > best.score || score === best.score && p.strength < best.strength))
+                best = {slot: p.slot, payment, nextPick, resource, access, risk, score, result, strength: p.strength};
         }
     }
     return best;

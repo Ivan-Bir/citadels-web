@@ -343,6 +343,8 @@ function init(wsServer, path) {
                     const playerId = resolveTarget(state.playerAliases, id);
                     if (!playerId || room.botIds.includes(playerId)
                         || !(room.playerSlots.includes(playerId) || room.spectators.has(playerId))) return;
+                    if (!setupConfig.canReceiveHost(room, playerId))
+                        return send(user, "message", "В партии с ботами передать права хоста можно только участнику в сети");
                     room.hostId = playerId;
                     this.emit("host-changed", user, playerId);
                     update();

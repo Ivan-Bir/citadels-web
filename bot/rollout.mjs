@@ -4,6 +4,7 @@ import { prepare, decodeNetwork, rankIndex } from "./network.mjs";
 import { tableState } from "./position-weights.mjs";
 import { districtCard } from "./draw.mjs";
 import { context } from "./position.mjs";
+import { knownHouseDiscard } from "./observations.mjs";
 import { play, chooseCard } from "./actions.mjs";
 import { draftTree, conditionDraft } from "./scenarios.mjs";
 import { withForecast } from "./roles.mjs";
@@ -104,6 +105,7 @@ function run(ctx, o, z, sample, i, createSimulation) {
         previousRandomDiscards: [],
         nextDistrictId: 5000,
     });
+    const knownDiscard = knownHouseDiscard(ctx);
     const memories = {};
     for (const [j, id] of pickOrder.entries()) {
         const c = main[j];
@@ -123,7 +125,7 @@ function run(ctx, o, z, sample, i, createSimulation) {
             firstSlot: pickOrder[0],
             lastPickSlot: pickOrder[4],
             unusedRole: j === 4 ? rest : undefined,
-            hiddenDiscards: j ? [] : hidden,
+            hiddenDiscards: !j ? hidden : knownDiscard ? [knownDiscard] : [],
         });
         if (c[0] <= "2" && c !== "1_4" && c !== "2_3" && c !== "2_4") {
             const earlier = {

@@ -842,6 +842,14 @@
         return details;
     }
 
+    // Only an online host can run the Worker for a game in progress
+    function canReceiveHost(room, id) {
+        if (id == null || room.botIds?.includes(id)) return false;
+        if (!room.phase || !room.botIds?.length) return true;
+        const online = room.onlinePlayers;
+        return Array.isArray(online) ? online.includes(id) : online.has(id);
+    }
+
     function canShowSlotRemoval(room, slot) {
         return room.phase > 0 && room.ender == null && Number.isInteger(slot)
             && room.playerSlots[slot] === null && Array.isArray(room.playerCharacter?.[slot])
@@ -987,7 +995,7 @@
     }
 
     return {
-        FORMAT, VERSION, MAX_COPIES, MAX_FILE_SIZE, getRankEightProtection, canBanditMark, canShowSlotRemoval, getSlotRemovalBlock,
+        FORMAT, VERSION, MAX_COPIES, MAX_FILE_SIZE, getRankEightProtection, canBanditMark, canReceiveHost, canShowSlotRemoval, getSlotRemovalBlock,
         backgrounds, normalizeBackgroundId, createBackgroundStore,
         districts, basicIds, uniqueIds, groups, timerPresets, timerLimits,
         getDefaultBasicCounts, normalizeBasicCounts, normalizeDistrictId, normalizeUniqueDistricts, getDistrictPlayerErrors,

@@ -472,3 +472,21 @@ test('JSON export and import preserve copy edits in the version-two district map
     restored.handleAddDistrictCopy('museum', {stopPropagation() {}});
     assert.equal(restored.getSetup().districts.unique.museum, 3);
 });
+
+test("the host control follows connectivity only during a game with bots", () => {
+    const Player = loadClass("Player", "render");
+    const data = {userId: "host", hostId: "host", phase: 2, botIds: ["bot"], onlinePlayers: ["host", "viewer"]};
+    const available = id => new Player({id, data}).canGiveHost();
+    assert.equal(available("host"), false);
+    assert.equal(available("bot"), false);
+    assert.equal(available("absent"), false);
+    assert.equal(available("viewer"), true);
+    data.userId = "absent";
+    assert.equal(available("viewer"), false);
+    data.userId = "host";
+    data.phase = 0;
+    assert.equal(available("absent"), true);
+    data.phase = 1;
+    data.botIds = [];
+    assert.equal(available("absent"), true);
+});

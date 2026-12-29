@@ -115,9 +115,8 @@ function crownForecast(ctx, holders, self, closing) {
         for (const [cash, probability] of [[true, wantsCoin], [false, 1 - wantsCoin]]) {
             let mine = 0, total = 0;
             for (const {p, access, risk} of terms) {
-                if (collect && !p.gold && !p.cards) continue;
-                const mismatch = collect && !(cash ? p.gold : p.cards);
-                const weight = Math.exp((access - risk - (mismatch ? 1 : 0)) / 0.2);
+                const cost = !collect || (cash ? p.gold : p.cards) ? 0 : p.gold || p.cards ? 1 : 2;
+                const weight = Math.exp((access - risk - cost) / 0.2);
                 if (p === self) mine = weight;
                 total += weight;
             }
@@ -125,8 +124,8 @@ function crownForecast(ctx, holders, self, closing) {
             const mass = share * probability * mine / total;
             receive += mass;
             if (owner.slot === nextSlot) fromNext += mass;
-            if (collect && (cash && self.gold || !self.cards)) coin += mass;
-            else if (collect) card += mass;
+            if (collect && self.gold && (cash || !self.cards)) coin += mass;
+            else if (collect && self.cards) card += mass;
         }
     }
     return {nextSlot, nextChance, neighborChance, receive, fromNext, coin, card};

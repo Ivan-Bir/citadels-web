@@ -370,7 +370,7 @@ export function conditionDraft(tree, ctx) {
     return possible.length === nodes.length && nodes === tree.nodes ? tree.result : likelihoods(seats, possible, role, ctx.setup.rules.resourceGold);
 }
 
-import {houseDiscard} from "./observations.mjs";
+import {houseDiscard, knownHouseDiscard} from "./observations.mjs";
 export {houseDiscard};
 
 export function draftTree(ctx, protectedDiscards = [], restrict) {
@@ -396,11 +396,11 @@ function draftPaths(ctx, protectedDiscards, restrict) {
     const lastReturn = returns && draftPosition === players - 1;
     if (player.choose.length !== roles.length - draftPosition - Number(!lastReturn)) return;
     const forced = !forcedOut && setup.rules.predictableDiscard && !room.characterFace.length ?
-        room.characterInGame[(room.roundNumber - 1) % room.characterInGame.length] : null;
+        room.characterInGame[(room.roundNumber - 1) % room.characterInGame.length] : knownHouseDiscard(ctx, forcedOut);
     const hidden = roles.filter(id => {
         if (player.choose.includes(id) !== lastReturn) return false;
-        if (forcedOut) return true;
         if (forced) return id === forced;
+        if (forcedOut) return true;
         if (protectedDiscards.includes(id)) return false;
         return !setup.rules.preventRoyalDiscard || !["4_1", "4_3"].includes(id);
     });

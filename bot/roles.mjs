@@ -1432,11 +1432,13 @@ export function targets(ctx, draft, theft, forecastWitch = false) {
         blackmail && ranked.length ? 2 : witch && !forecastWitch ? 1 : 0;
     if (ranked.length < required)
         ranked.push(...legal.filter(t => !ranked.includes(t)).slice(0, required - ranked.length));
-    if (magistrate && ranked.length >= 3 && !room.buildingBan) return placeWarrants(ctx, ranked);
+    if (magistrate && ranked.length >= 3 && !room.buildingBan)
+        return preferBuilder(placeWarrants(ctx, ranked));
     if (contestedDraft(ctx) && player.action === "magistrate-action" && ranked.length >= 3 &&
         room.roundNumber > 2 && ctx.closest > 1 &&
         ranked[1].score >= ranked[0].score * 0.87 && privateDraw(ctx) < 0.35)
         ranked.splice(0, 2, ranked[1], ranked[0]);
+    if (player.action === "magistrate-action") return preferBuilder(ranked);
     // The bluff cannot collect a full purse, even after a refusal.
     if (blackmail && ranked.length > 1) {
         const options = [ranked[0], ...ranked.slice(1).sort((a, b) => (b.bluffScore ?? 0) - (a.bluffScore ?? 0))];
@@ -1444,4 +1446,10 @@ export function targets(ctx, draft, theft, forecastWitch = false) {
         return draft ? varyThreat(ctx, options) : options;
     }
     return witch && !forecastWitch ? possessionOptions(ctx, ranked) : ranked;
+}
+
+function preferBuilder(ranked) {
+    const builder = t => buildLimit(t.role) > 0;
+    const real = ranked.find(t => builder(t) && t.chance > 0) ?? ranked.find(builder);
+    return real && real !== ranked[0] ? [real, ...ranked.filter(t => t !== real)] : ranked;
 }

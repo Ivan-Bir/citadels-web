@@ -34,14 +34,12 @@ const playerFields = ["hand", "action", "character", "chooseSource", "artistActi
     "conspiratorTargets", "moneylenderPoints", "puppeteerGuesses", "shamanForbiddenKind",
     "trueBlackmailed", "trueMagistrated"];
 
-function workerView(view, room) {
+function workerView(view, room, knownHands) {
     const own = view.player;
     const player = Object.fromEntries(playerFields.filter(k => k in own).map(k => [k, own[k]]));
     const privateOffer = room.phase === 3 && hiddenOffers.has(own.action);
     if (room.phase === 1 || !privateOffer && own.action !== "spy-cards" &&
         ["districtDeck", "districtPeek"].includes(own.chooseSource)) player.choose = own.choose;
-    const knownHands = Object.fromEntries(Object.entries(view.knownHands)
-        .filter(([slot]) => room.botIds.includes(room.playerSlots[slot])));
     return {...view, player, knownHands, privateOffer, mirrorCopies: [...view.mirrorCopies]};
 }
 
@@ -81,6 +79,15 @@ export function createBotTable({room, state, send, dispatch, allowed}) {
         return aliases.get(id);
     }
 
+    // A seat can change hands between a draft pick and host recovery.
+    // Only the same bot may still have its cards shown in a past frame
+    function visibleHands(view) {
+        return Object.fromEntries(Object.entries(view.knownHands).filter(([slot]) => {
+            const id = room.playerSlots[slot];
+            return room.botIds.includes(id) && aliases.has(id) && aliases.get(id) === view.room.playerSlots[slot];
+        }));
+    }
+
     let task, timer, queued = false, batch;
     function current(job) {
         if (!job || job !== task || !room.phase || job.host !== room.hostId ||
@@ -112,7 +119,7 @@ export function createBotTable({room, state, send, dispatch, allowed}) {
         const seat = seats.get(room.playerSlots[room.currentPlayer]);
         const observation = seat?.observer.observation();
         if (!observation) return;
-        const view = workerView(observation, room);
+        const view = workerView(observation, room, visibleHands(observation));
         if (seat.round !== room.roundNumber) {
             seat.round = room.roundNumber;
             seat.previous = seat.facts;
@@ -191,7 +198,9 @@ export function createBotTable({room, state, send, dispatch, allowed}) {
         },
         recover(user, id) {
             if (!current(task) || task.host !== user || task.id !== id || task.answered) return;
-            send(user, "bot-history", {id, frames: task.seat.frames});
+            const frames = task.seat.frames.map(({view, choice}) =>
+                ({view: {...view, knownHands: visibleHands(view)}, choice}));
+            send(user, "bot-history", {id, frames});
         },
         answer(user, id, event, args) {
             const job = task;
