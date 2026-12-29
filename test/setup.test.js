@@ -81,7 +81,7 @@ test("selected unique counts match the final deck", () => {
 test("custom counts determine card multiplicities, prices and kinds", () => {
     const counts = {manor: 2, temple: 0, tavern: 99};
     const before = JSON.stringify(setup.districts);
-    const deck = utils.createDeck(4, ["library", "arsenal"], false, counts);
+    const deck = utils.createDeck(4, ["library", "arsenal"], counts);
     assert.equal(deck.length, 103);
     assert.equal(deck.filter(card => card.type === "manor").length, 2);
     assert.equal(deck.filter(card => card.type === "tavern").length, 99);
@@ -94,8 +94,8 @@ test("custom counts determine card multiplicities, prices and kinds", () => {
     assert.deepEqual(counts, {manor: 2, temple: 0, tavern: 99});
     assert.equal(utils.createDeck(4, []).length, 54);
 });
-test("debug onlyFilter continues to return just the requested unique cards", () => {
-    assert.deepEqual(utils.createDeck(4, ["necropolis"], true), [{type: "necropolis", cost: 5, kind: 9}]);
+test("an empty basic deck keeps the selected unique districts", () => {
+    assert.deepEqual(utils.createDeck(4, ["necropolis"], {}), [{type: "necropolis", cost: 5, kind: 9}]);
 });
 test("unavailable Theater is rejected rather than silently removed", () => {
     for (const players of [2, 3])
@@ -254,7 +254,7 @@ test("old files receive starting defaults and the automatic city size", () => {
     const value = config(); delete value.starting; delete value.rules;
     const parsed = setup.parseSetup(JSON.stringify(value));
     assert.deepEqual(parsed.starting, {handSize: 4, minUnique: 0, gold: 2, exactUnique: false, balanced: false, firstCrownReduction: {cards: 0, gold: 0}});
-    assert.deepEqual(parsed.rules, {citySize: null, bonuses: {firstCity: 4, otherCities: 2, allColors: 3}, preventRepeatedRandomDiscard: false, duplicateLimit: 0, diplomatCompleteCity: false, magistrateOverLimit: false, banditShareOnMagicianExchange: false});
+    assert.deepEqual(parsed.rules, {citySize: null, resourceGold: 2, resourceCards: 2, bonuses: {firstCity: 4, otherCities: 2, allColors: 3}, preventRepeatedRandomDiscard: false, preventRoyalDiscard: false, predictableDiscard: false, hidePlayerNames: false, duplicateLimit: 0, diplomatCompleteCity: false, magistrateOverLimit: false, banditShareOnMagicianExchange: false});
     assert.deepEqual([2,3,4,5,6,7,8].map(players => setup.getCitySize(players)), [7,8,7,7,7,7,7]);
     for (const citySize of [2,10])
         assert.deepEqual([2,3,8].map(players => setup.getCitySize(players, {citySize})), [citySize,citySize,citySize]);

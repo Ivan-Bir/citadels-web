@@ -6,7 +6,7 @@ const {createDeck, dealStartingHands, takeRandomCharacters} = require("../utils"
 
 test("new defaults preserve legacy scoring, full starting resources and unrestricted random discards", () => {
     const value = setup.getDefaultSetup(3);
-    assert.deepEqual(value.rules, {citySize: null, bonuses: {firstCity: 4, otherCities: 2, allColors: 3}, preventRepeatedRandomDiscard: false, duplicateLimit: 0, diplomatCompleteCity: false, magistrateOverLimit: false, banditShareOnMagicianExchange: false});
+    assert.deepEqual(value.rules, {citySize: null, resourceGold: 2, resourceCards: 2, bonuses: {firstCity: 4, otherCities: 2, allColors: 3}, preventRepeatedRandomDiscard: false, preventRoyalDiscard: false, predictableDiscard: false, hidePlayerNames: false, duplicateLimit: 0, diplomatCompleteCity: false, magistrateOverLimit: false, banditShareOnMagicianExchange: false});
     assert.deepEqual(value.starting.firstCrownReduction, {cards: 0, gold: 0});
     assert.equal(value.characters.length, 9);
     assert.equal(setup.getDefaultSetup(2).characters.length, 8);
@@ -21,7 +21,7 @@ test("new defaults preserve legacy scoring, full starting resources and unrestri
 test("all new settings survive export and import without mutating the source", () => {
     const value = setup.getDefaultSetup(4);
     value.starting = setup.normalizeStarting({handSize: 5, minUnique: 2, exactUnique: true, gold: 3, firstCrownReduction: {cards: 3, gold: 3}});
-    value.rules = setup.normalizeRules({citySize: 10, bonuses: {firstCity: 8, otherCities: 0, allColors: 5}, preventRepeatedRandomDiscard: true});
+    value.rules = setup.normalizeRules({citySize: 10, resourceGold: 3, resourceCards: 5, bonuses: {firstCity: 8, otherCities: 0, allColors: 5}, preventRepeatedRandomDiscard: true, preventRoyalDiscard: true, predictableDiscard: true, hidePlayerNames: true});
     const before = JSON.stringify(value);
     assert.deepEqual(setup.parseSetup(setup.serializeSetup(value)), value);
     assert.equal(JSON.stringify(value), before);
@@ -39,6 +39,16 @@ test("existing v1 sections without new fields receive independent defaults", () 
     assert.equal(result.rules.preventRepeatedRandomDiscard, false);
     assert.equal(result.starting.exactUnique, true);
     assert.equal(result.rules.citySize, 2);
+    assert.equal(result.rules.resourceGold, 2);
+    assert.equal(result.rules.resourceCards, 2);
+});
+
+test("resource settings accept positive integers only", () => {
+    for (const key of ["resourceGold", "resourceCards"]) {
+        assert.equal(setup.normalizeRules({[key]: 1})[key], 1);
+        for (const bad of [0, -1, .5, NaN, Infinity, "3", null, true, undefined, Number.MAX_SAFE_INTEGER + 1])
+            assert.throws(() => setup.normalizeRules({[key]: bad}));
+    }
 });
 
 test("bonus and reduction fields reject fractions, coercion and unsafe integers", () => {

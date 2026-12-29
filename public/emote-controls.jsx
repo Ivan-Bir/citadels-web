@@ -1,10 +1,10 @@
 window.CitadelsEmoteUI = (() => {
     const {useState, useRef, useEffect, useLayoutEffect, useContext} = React;
-    const {labels, maxQuick, isEmote, readPreference, createCooldown} = CitadelsEmotes;
+    const {ids, maxQuick, isEmote, readPreference, createCooldown} = CitadelsEmotes;
     const Context = React.createContext(null);
     const imagePath = id => "/citadels/emotes/" + id + ".webp";
     const fullImagePath = id => "/citadels/emotes/full/" + id + ".webp";
-    const nameOf = id => id === "question" ? labels[id] : labels[id] + " — " + CitadelsSetup.characterNames[id];
+    const nameOf = id => id === "question" ? "Вопрос" : CitadelsSetup.characterNames[id];
     const popupLifetime = 2500, exitMs = 150;
     const columnSize = 4;
     const shortcutOverlays = 'dialog[open], [aria-modal="true"], .room-mode-dialog, .popup_modals.in, .updates-container, .profile-container, .chat.active';
@@ -74,7 +74,7 @@ window.CitadelsEmoteUI = (() => {
                         </button>
                     </div>
                     <div className="cit-emote-catalog">
-                        {Object.keys(labels).map(id => {
+                        {ids.map(id => {
                             const selected = quick.includes(id);
                             const full = !selected && quick.length >= maxQuick;
                             return <label key={id} className={cs("cit-emote-option", {selected, full})}

@@ -107,7 +107,7 @@ test("public score details expose only earned public bonuses before final hand s
     const details = game.room.playerScoreDetails[0];
     assert.equal(details.citySize, 3);
     assert.equal(details.nominal, 12);
-    assert.deepEqual(details.bonuses.map(b => [b.id, b.points]), [["map_room", 2], ["catacombs", 2]]);
+    assert.deepEqual(details.bonuses.map(b => [b.id, b.points]), [["map_room", 2]]);
     const publicMessage = messages.filter(message => message.event === "state").at(-1);
     assert.deepEqual(publicMessage.data.playerScoreDetails[0], details);
     assert.ok(!JSON.stringify(publicMessage.data.playerScoreDetails).includes("secret_vault"));
@@ -115,7 +115,7 @@ test("public score details expose only earned public bonuses before final hand s
 
     game.userEvent("host", "abort-game", []);
     assert.deepEqual(game.room.playerScoreDetails[0].bonuses.map(b => [b.id, b.points]), [
-        ["map_room", 2], ["catacombs", 2], ["secret_vault", 6]
+        ["map_room", 2], ["secret_vault", 6]
     ]);
     assertCompleteDetails(game);
 });

@@ -618,3 +618,29 @@ test('Magistrate response timeout confirms the builder completion before the mai
     assert.equal(game.room.phase, 0);
     assert.equal(game.room.winnerPlayer, 1);
 });
+
+test("the Diplomat can complete either city by exchange during a Judicial Chamber ban", () => {
+    for (const ban of [false, true]) for (const recipient of [0, 1]) for (const index of [3, 4]) {
+        const {game, messages} = actingRoom("diplomat-action");
+        const {room, state} = game;
+        room.currentCharacter = room.characterInGame[7] = "8_2";
+        room.tookResource = true;
+        room.playerDistricts[recipient] = ["temple", "manor", "market", "tavern", "prison", "church"].map(district);
+        room.playerDistricts[1 - recipient] = [district("monument")];
+        if (ban) {
+            room.playerDistricts[2] = [{...district("judicial_chamber"), judicialUsed: true, instanceId: "district-1"}];
+            state.pendingBuildingBans = [{sourceId: "district-1", ownerSlot: 2, round: room.roundNumber}];
+            game.userEvent("host", "toggle-lock", []);
+        }
+        assert.equal(room.buildingBan, ban);
+        assert.equal(state.gameRules.diplomatCompleteCity, false);
+        game.userEvent("host", "exchange-districts", recipient ? [0, 1, index] : [index, 1, 0]);
+        assert.equal(room.playerDistricts[recipient][index].type, "monument");
+        assert.equal(room.ender, index === 3 ? recipient : null);
+        assert.equal(messages.some(m => m.data?.sound === "city-complete"), index === 3);
+        assert.equal(room.phase, 2);
+        game.userEvent("host", "end-turn", []);
+        assert.equal(room.phase, index === 3 ? 0 : 1);
+        assert.equal(room.gameEndReason, index === 3 ? "completed" : null);
+    }
+});

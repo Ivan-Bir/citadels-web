@@ -331,3 +331,23 @@ test("Restorer can use a second physical Smithy immediately after replacing a sp
     assert.equal(game.room.playerHand[0], 7);
     assert.equal(game.state.players[0].hand.filter(card => card.type === "market").length, 6);
 });
+
+test("both returns immediately refill an exhausted Poor House and keep its construction discount", () => {
+    for (const role of ["8_4", "9_4"]) {
+        const house = {...district("poor_house"), poorHouseGold: 0, buildDiscount: 1};
+        const {game} = startRole(role, {gold: 6, city: [house], hand: role === "9_4" ? [district("manor")] : []});
+        cityEvent(game, role === "9_4" ? "restore-district" : "strategist-return", 0, 0);
+        assert.equal(game.state.players[0].hand[0], house);
+        assert.equal(setup.getPoorHouseGold(house), 4);
+        assert.equal(house.buildDiscount, 1);
+    }
+});
+
+test("returning Catacombs to hand resets the supply and keeps the discount", () => {
+    const card = {...district("catacombs"), catacombsGold: 0, buildDiscount: 1};
+    const {game} = startRole("8_4", {gold: 6, city: [card]});
+    cityEvent(game, "strategist-return", 0, 0);
+    assert.equal(game.state.players[0].hand.includes(card), true);
+    assert.equal(setup.getCatacombsGold(card), 3);
+    assert.equal(card.buildDiscount, 1);
+});

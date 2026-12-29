@@ -50,6 +50,71 @@ function previewClient({width = 1200, ownHand = false} = {}) {
     return {game, node, event, window, document, timers, hold() {for (const callback of [...timers]) callback();}};
 }
 
+test("Philharmonic Hall opens the existing split picker and keeps the Moneylender's points option", () => {
+    const {game, emitted} = gameClient({currentCharacter: "8_1", turnId: 7, incomeAction: true,
+        playerDistricts: [[{type: "school_of_magic"}], [{type: "money_changers"}]]});
+    game.handleTakeIncome();
+    assert.deepEqual(emitted.pop(), ["take-income", 7]);
+    game.state.playerDistricts[0].push({type: "money_changers"});
+    for (const role of Object.keys(setup.characterNames).filter(setup.hasColorIncome)) {
+        game.state.currentCharacter = role;
+        game.handleTakeIncome();
+        assert.equal(game.state.userAction, "mixed-income", role);
+        assert.deepEqual(emitted, []);
+        game.handleMixedIncome(1);
+        assert.deepEqual(emitted.pop(), ["mixed-income", 1, 7]);
+    }
+    game.state.currentCharacter = "6_4";
+    game.handleTakeIncome(7, true);
+    assert.deepEqual(emitted, [["take-income", 7]]);
+});
+
+test("role history is opt-in per viewer and toggles locally without losing the current log", () => {
+    const localStorage = {};
+    const connect = userId => gameClient({}, true, {localStorage, CommonRoom: {
+        roomInit(game) {game.userId = userId; return {roomId: "test"};}, processCommonRoom() {}
+    }});
+    const {game, handlers, emitted} = connect("host");
+    const state = {phase: 2, currentPlayer: 0, playerSlots: ["host", "player"],
+        roleHistory: {"1_3": {round: 1, actions: [{type: "warrants", roles: ["4_1", "5_1", "7_1"]}]}},
+        skippedRoles: {"3_1": 1}};
+    handlers.state(state);
+    assert.equal(game.state.historyEnabled, false);
+    game.handleToggleHistory();
+    assert.equal(game.state.historyEnabled, true);
+    assert.deepEqual(game.state.roleHistory, state.roleHistory);
+    assert.deepEqual(game.state.skippedRoles, state.skippedRoles);
+    handlers.state({...state, playerSlots: [null, "player"]});
+    assert.equal(game.state.historyEnabled, true);
+    assert.equal(connect("other").game.state.historyEnabled, false);
+    const restored = connect("host");
+    assert.equal(restored.game.state.historyEnabled, true);
+    restored.game.handleToggleHistory();
+    assert.equal(connect("host").game.state.historyEnabled, false);
+    assert.deepEqual(emitted, []);
+    assert.deepEqual(restored.emitted, []);
+});
+
+test("role history can be toggled for the session when browser settings are read-only", () => {
+    const {game} = gameClient({}, true, {localStorage: Object.freeze({})});
+    game.handleToggleHistory();
+    assert.equal(game.state.historyEnabled, true);
+    game.handleToggleHistory();
+    assert.equal(game.state.historyEnabled, false);
+});
+
+test("the real blackmail token is visible only to its owner until public reveal", () => {
+    const {game} = gameClient({blackmailed: ["4_2", "6_2"]});
+    assert.equal(game.isTrueBlackmail("4_2"), false);
+    assert.equal(game.isTrueBlackmail("6_2"), false);
+    game.state.player.trueBlackmailed = "6_2";
+    assert.equal(game.isTrueBlackmail("6_2"), true);
+    game.state.blackmailed = [];
+    assert.equal(game.isTrueBlackmail("6_2"), false);
+    game.state.trueBlackmailed = "6_2";
+    assert.equal(game.isTrueBlackmail("6_2"), true);
+});
+
 test("leaving a seat clears its private hand before either spectator update can render", () => {
     for (const publicFirst of [true, false]) {
         const {game, handlers} = gameClient({
@@ -69,6 +134,21 @@ test("leaving a seat clears its private hand before either spectator update can 
         handlers["player-state"]({hand: [{type: "church"}]});
         assert.equal(game.state.player.hand[0].type, "church");
     }
+});
+
+test("district zoom has a separate cache key and preserves versioned card art and character tokens", () => {
+    const start = source.indexOf("const cardImageVersions");
+    const end = source.indexOf("function setupValueClass", start);
+    const images = vm.runInNewContext(source.slice(start, end) + "\ncardImages");
+    for (const type of ["manor", "citadel", "masons_guild"]) {
+        const {backgroundImage, backgroundImageZoomed} = images({type}, {district: setup.districts[type]});
+        const url = type === "masons_guild" ? "fountain_of_fortune.jpg?v=2" : type + ".jpg";
+        assert.equal(backgroundImage, `url(/citadels/cards/${url})`);
+        assert.equal(backgroundImageZoomed, `url(/citadels/cards/${url}${url.includes("?") ? "&" : "?"}zoom=1)`);
+    }
+    const token = images("1_4", {isCharacter: true, isToken: true});
+    assert.equal(token.backgroundImage, "url(/citadels/character-tokens/1_4.jpg)");
+    assert.equal(token.backgroundImageZoomed, "url(/citadels/characters/1_4.jpg?v=3)");
 });
 
 test("loupe preview lasts only while pressed and release never selects the card", () => {
@@ -556,11 +636,13 @@ test("district actions wait for Witch, Blackmailer and an out-of-turn Emperor re
     for (const change of blocked) {
         const {game, emitted} = gameClient(Object.assign({currentCharacter: "4_1", player: {action: null, hand: []}}, change));
         game.handleDistrictAction("divination_tower", 0);
+        game.handleDistrictAction("catacombs", 1);
         assert.deepEqual(emitted, []);
     }
     const {game, emitted} = gameClient({currentCharacter: "4_1", tookResource: false});
     game.handleDistrictAction("divination_tower", 0);
-    assert.deepEqual(emitted, [["divination-tower-action", 0]]);
+    game.handleDistrictAction("catacombs", 1);
+    assert.deepEqual(emitted, [["divination-tower-action", 0], ["catacombs-action", 1]]);
 });
 
 test("Cardinal finances the chosen Mirror copy using the original card payment and retains its target", () => {

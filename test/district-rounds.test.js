@@ -347,3 +347,57 @@ test("Wineries completing their fifth round contribute their bonus to the final 
     assert.equal(game.room.playerScore[0], 10);
     assert.deepEqual(game.room.winnerPlayers, [0]);
 });
+
+test("two activated Houses keep the last distinct targets even if both fall in the same turn", () => {
+    for (const players of [5, 6, 7]) for (const first of [0, 1]) for (const weapon of ["arsenal", "warlord"]) {
+        const {game} = createRoom(players);
+        const {room, state} = game;
+        event(game, 0, "start-game", chars, [], null, timer);
+        assert.equal(room.characterFace.length, players === 5 ? 1 : 0);
+        assert.equal(state.discarded.length, 1);
+        Object.assign(room, {phase: 2, currentPlayer: 0, currentCharacter: "8_1", tookResource: true});
+        state.currentIndCharacter = 8;
+        state.players[0].action = "warlord-action";
+        room.playerGold[0] = 20;
+        const city = room.playerDistricts[0] = ["conspirators_house", "conspirators_house", "arsenal"].map(district);
+        const houses = city.slice(0, 2);
+        event(game, 0, "conspirators-house-action", 0, "4_1");
+        event(game, 0, "conspirators-house-action", 1, "2_1");
+        const targets = players === 5 ? ["4_1", "2_1"] : ["2_1"];
+        const destroy = (house, method) => {
+            const index = city.indexOf(house);
+            if (method === "arsenal") event(game, 0, "arsenal-destroy", 0, index, city.findIndex(c => c.type === "arsenal"));
+            else event(game, 0, "destroy", 0, index);
+            assert.ok(state.districtDiscard.includes(house));
+            assert.deepEqual(state.pendingConspiracies.map(entry => entry.characterId), targets);
+        };
+        destroy(houses[first], weapon);
+        destroy(houses[1 - first], weapon === "arsenal" ? "warlord" : "arsenal");
+        assert.equal(city.length, 0);
+        event(game, 0, "end-turn");
+        assert.equal(room.phase, 1);
+        assert.deepEqual(room.characterFace, []);
+        assert.deepEqual(state.randomDiscards, []);
+        assert.deepEqual(state.characterDeck, chars.filter(id => !targets.includes(id)));
+        finishDraft(game);
+        assert.equal(Object.keys(state.characterRoles).length, players);
+        assert.ok(targets.every(id => !(id in state.characterRoles)));
+    }
+});
+
+test("an expired turn in a snapshot applies the Fountain once and only to the current hand", async t => {
+    const {game} = playingRoom();
+    game.room.playerDistricts[0] = [district("masons_guild")];
+    game.state.players[0].hand = [district("palace")];
+    game.room.playerHand[0] = 1;
+    game.room.tookResource = true;
+    const saved = JSON.parse(JSON.stringify(game.getSnapshot()));
+    saved.room.timer = {kind: "main", ownerSlot: 0, character: "8_1", endsAt: Date.now() - 10};
+    const restored = createRoom().game;
+    t.after(() => restored.clearTurnTimer());
+    restored.setSnapshot(saved);
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(restored.room.phase, 1);
+    assert.equal(restored.state.players[0].hand[0].buildDiscount, 1);
+    assert.ok(restored.state.players[1].hand.every(c => !c.buildDiscount));
+});

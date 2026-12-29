@@ -47,7 +47,7 @@ test("each Basilica counts odd nominal costs after decorations, including other 
     assert.equal(calculateDistrictScore(city), 20);
 });
 
-test("each Stone Bridge and Catacombs scores a bonus, and Wineries mature independently after five rounds", () => {
+test("Stone Bridges and mature Wineries score bonuses while Catacombs score only their nominal cost", () => {
     const city = [
         {type: "stone_bridge", cost: 3, kind: 0},
         {type: "stone_bridge", cost: 3, kind: 0},
@@ -58,7 +58,7 @@ test("each Stone Bridge and Catacombs scores a bonus, and Wineries mature indepe
         {type: "winery", cost: 3, kind: 9, wineAge: 5},
         {type: "winery", cost: 3, kind: 9, wineAge: 8}
     ];
-    assert.equal(calculateDistrictScore(city), 36);
+    assert.equal(calculateDistrictScore(city), 32);
 });
 
 test("the configured all-colors bonus requires the five game colors and excludes colorless bridges", () => {
@@ -162,7 +162,8 @@ test("Haunted Quarters weigh all-colors against every Capitol and can satisfy bo
 
 test("the other new districts have no extra scoring bonus and legacy cards resolve colors from the catalog", () => {
     const city = [
-        {type: "architects_workshop", cost: 4},
+        {type: "architects_workshop", cost: 5},
+        {type: "masons_guild", cost: 5},
         {type: "mirror_hall", cost: 6},
         {type: "conspirators_house", cost: 6},
         {type: "divination_tower", cost: 3},
@@ -174,8 +175,8 @@ test("the other new districts have no extra scoring bonus and legacy cards resol
         {type: "papal_residence", cost: 6},
         {type: "citadel", cost: 6}
     ];
-    assert.equal(calculateDistrictScore(city, {handCount: 99, gold: 99, crowned: true, allColorsBonus: 0}), 54);
-    assert.equal(calculateDistrictScore(city), 57);
+    assert.equal(calculateDistrictScore(city, {handCount: 99, gold: 99, crowned: true, allColorsBonus: 0}), 60);
+    assert.equal(calculateDistrictScore(city), 63);
 });
 
 test("a large group of Haunted Quarters preserves every special-district point while optimizing color bonuses", () => {
@@ -202,10 +203,10 @@ test("score explanations keep nominal cost separate and aggregate only earned bo
     assert.equal(details.nominal, 21);
     assert.equal(details.citySize, 7);
     assert.deepEqual(Object.fromEntries(details.bonuses.map(b => [b.id, b.points])), {
-        decorations: 4, catacombs: 2, stone_bridge: 4, memorial: 5
+        decorations: 4, stone_bridge: 4, memorial: 5
     });
     assert.ok(details.bonuses.every(b => b.label.length > 0 && b.points > 0));
-    assert.equal(details.total, 36);
+    assert.equal(details.total, 34);
     assert.equal(details.total, calculateDistrictScore(city, {crowned: true}));
     assert.deepEqual(calculateDistrictScoreDetails([]), {citySize: 0, nominal: 0, bonuses: [], total: 0});
 });

@@ -4,7 +4,7 @@ const EventEmitter = require("node:events");
 const init = require("../module");
 const setup = require("../public/setup");
 
-function createRoom(players = 4) {
+function createRoom(players = 4, onSend) {
     let GameState;
     const messages = [];
     const achievements = [];
@@ -17,7 +17,10 @@ function createRoom(players = 4) {
     };
     init({app: {use() {}, get() {}}, users: registry, static() {}}, "/test");
     const game = new GameState("host", {}, {
-        send(target, event, data) { messages.push({target, event, data}); }
+        send(target, event, data) {
+            if (onSend) return onSend(target, event, data);
+            messages.push({target, event, data});
+        }
     }, {games: {citadels: {id: "test"}}, authUsers: {
         processAchievement({user}, id) { achievements.push({user, id}); }
     },

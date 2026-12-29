@@ -64,7 +64,7 @@ test("Puppeteer swaps immediately, then places independent face-down predictions
     assert.deepEqual(game.state.players[0].puppeteerGuesses, []);
     act(game, 0, "puppeteer-guess", game.room.turnId, 1, "8_2");
     act(game, 0, "puppeteer-guess", game.room.turnId, 1, "4_1");
-    assert.deepEqual(reconnect(game, messages, "host").player.puppeteerGuesses, [{slot: 1, guess: "8_2"}]);
+    assert.deepEqual(reconnect(game, messages, "host").player.puppeteerGuesses, [{slot: 1, guess: "8_2", gold: 1}]);
     assert.deepEqual(reconnect(game, messages, "spectator").room.puppeteerMarks, [{slot: 1, predicted: true}, {slot: 2}]);
     assert.equal(reconnect(game, messages, "player-3").player.puppeteerGuesses, undefined);
     act(game, 0, "puppeteer-swap", game.room.turnId, [2, 1]);
@@ -100,7 +100,7 @@ test("the Puppeteer can swap two vacant roles and predict them without revealing
 
 test("the called player's own token reveals their post-swap prediction and rewards hits once across a snapshot", () => {
     for (const [first, second, firstHits, finalGold] of [
-        ["8_2", "4_1", 1, 3], ["6_1", "4_1", 1, 1], ["8_2", "8_2", 0, 1], ["6_1", "8_2", 0, 0]
+        ["8_2", "4_1", 1, 3], ["6_1", "4_1", 1, 1], ["8_2", "8_2", 0, 2], ["6_1", "8_2", 0, 0]
     ]) {
         const {game, messages} = drafted([["1_4"], ["4_1"], ["8_2"], ["6_1"]]);
         act(game, 0, "puppeteer-swap", game.room.turnId, [1, 2]);
@@ -125,10 +125,26 @@ test("the called player's own token reveals their post-swap prediction and rewar
             assert.equal(g.room.playerGold[0], gold + finalGold);
         }
         const awards = messages.filter(m => m.event === "state").flatMap(m => m.data.payoutReceipts || []).filter(r => r.role === "1_4");
-        assert.deepEqual(awards.map(r => r.gold), [1, 2].slice(0, game.room.puppeteerMarks.filter(m => m.correct).length));
+        assert.deepEqual(awards.map(r => r.gold), [second === "4_1" && 1, first === "8_2" && 2].filter(Boolean));
         const hits = messages.filter(m => m.event === "state").flatMap(m => m.data.roleEffects || []).filter(e => e.type === "puppeteer-hit");
         assert.deepEqual(hits.map(e => e.role), [second === "4_1" && "4_1", first === "8_2" && "8_2"].filter(Boolean));
     }
+});
+
+test("the second placed token pays two first when the roles reveal in reverse order", () => {
+    const {game} = drafted([["1_4"], ["4_1"], ["8_2"], ["6_1"]]);
+    act(game, 0, "puppeteer-swap", game.room.turnId, [2, 1]);
+    act(game, 0, "puppeteer-guess", game.room.turnId, 1, "8_2");
+    act(game, 0, "puppeteer-guess", game.room.turnId, 2, "4_1");
+    act(game, 0, "take-resources", "coins");
+    const gold = game.room.playerGold[0];
+    finish(game);
+    assert.equal(game.room.currentCharacter, "4_1");
+    assert.equal(game.room.playerGold[0], gold + 2);
+    finish(game);
+    finish(game);
+    assert.equal(game.room.currentCharacter, "8_2");
+    assert.equal(game.room.playerGold[0], gold + 3);
 });
 
 test("an interrupted Puppeteer turn keeps the swap and only the predictions actually placed", async t => {
@@ -488,8 +504,8 @@ test("Bishop shields its city on reveal or the Witch's city only upon taking con
     }
 });
 
-test("blackmail roses require a genuine reveal, and paying a threat shows both sides of the actual bribe", () => {
-    for (const [genuine, pay, open, gold] of [[true, false, true, 0], [false, false, true, 7],
+test("blackmail shows both sides of the bribe or full collection, with roses only on a genuine reveal", () => {
+    for (const [genuine, pay, open, gold] of [[true, false, true, 7], [true, false, true, 0], [false, false, true, 7],
         [true, false, false, 7], [false, true, false, 7], [true, true, false, 1]]) {
         const {game, messages} = drafted([["2_2"], ["4_1"], ["5_1"], ["8_1"]]);
         act(game, 0, "threat-character", genuine ? "4_1" : "5_1", genuine ? "5_1" : "4_1");
@@ -497,16 +513,71 @@ test("blackmail roses require a genuine reveal, and paying a threat shows both s
         act(game, 1, "take-resources", "coins");
         game.room.playerGold[1] = gold;
         act(game, 1, "blackmailed-response", pay ? "yes" : "no");
-        if (!pay) act(game, 0, "blackmailed-open", open ? "yes" : "no");
+        const responses = () => messages.findLast(m => m.event === "state" && m.target.has("spectator"))
+            .data.roleHistory["2_2"].actions.filter(action => !["resource", "threat"].includes(action.type));
+        const refusal = {type: "refuse-bribe", roles: ["4_1"]};
+        if (!pay) {
+            assert.deepEqual(responses(), [refusal]);
+            act(game, 0, "blackmailed-open", open ? "yes" : "no");
+        }
         const packets = messages.filter(m => m.event === "state");
         assert.deepEqual(packets.flatMap(m => m.data.roleEffects || []),
             !pay && open && genuine ? [{type: "roses", slot: 0, character: "2_2"}] : []);
-        assert.deepEqual(packets.flatMap(m => m.data.payoutReceipts || []).filter(r => r.role === "2_2"),
-            pay && gold > 1 ? [
-                {slot: 0, character: "2_2", role: "2_2", gold: Math.floor(gold / 2), cards: 0},
-                {slot: 1, character: "4_1", role: "2_2", gold: -Math.floor(gold / 2), cards: 0}
-            ] : []);
+        const amount = pay ? Math.floor(gold / 2) : genuine && open ? gold : 0;
+        assert.deepEqual(responses(), [pay ? {type: "bribe", roles: ["4_1"], gold: amount}
+            : genuine && open ? {type: "blackmail", roles: ["4_1"], gold: amount} : refusal]);
+        const receipts = amount ? [
+            {slot: 0, character: "2_2", role: "2_2", gold: amount, cards: 0},
+            {slot: 1, character: "4_1", role: "2_2", gold: -amount, cards: 0}
+        ] : [];
+        assert.deepEqual(packets.flatMap(m => m.data.payoutReceipts || []).filter(r => r.role === "2_2"), receipts);
+        if (!pay && amount) assert.deepEqual(packets.find(m => m.data.roleEffects).data.payoutReceipts, receipts);
+        assert.equal(game.room.playerGold[1], gold - amount);
     }
+});
+
+test("revealing the second letter after reconnect updates only that role's refusal", () => {
+    const {game} = drafted([["2_2"], ["4_1"], ["5_1"], ["8_1"]]);
+    act(game, 0, "threat-character", "5_1", "4_1");
+    finish(game);
+    act(game, 1, "take-resources", "coins");
+    act(game, 1, "blackmailed-response", "no");
+    act(game, 0, "blackmailed-open", "no");
+    finish(game);
+    act(game, 2, "take-resources", "coins");
+    const gold = game.room.playerGold[2];
+    act(game, 2, "blackmailed-response", "no");
+    const first = {type: "refuse-bribe", roles: ["4_1"]};
+    const restored = createRoom().game;
+    restored.setSnapshot(JSON.parse(JSON.stringify(game.getSnapshot())));
+    const actions = restored.room.roleHistory["2_2"].actions;
+    assert.deepEqual(actions.slice(-2), [first, {type: "refuse-bribe", roles: ["5_1"]}]);
+    act(restored, 0, "blackmailed-open", "yes");
+    assert.deepEqual(actions.slice(-2), [first, {type: "blackmail", roles: ["5_1"], gold}]);
+});
+
+test("revealing blackmail as the Witch shows the full loss separately from the Merchant's bonus", () => {
+    const {game, messages} = drafted([["1_2"], ["2_2"], ["6_1"], ["8_1"]]);
+    act(game, 0, "bewitch-character", "2_2");
+    finish(game);
+    act(game, 1, "take-resources", "coins");
+    act(game, 0, "threat-character", "6_1", "8_1");
+    finish(game);
+    act(game, 2, "take-resources", "coins");
+    const gold = game.room.playerGold[2];
+    act(game, 2, "blackmailed-response", "no");
+    assert.deepEqual(game.room.roleHistory["1_2"].actions.at(-1), {type: "refuse-bribe", roles: ["6_1"]});
+    act(game, 0, "blackmailed-open", "yes");
+    assert.deepEqual(game.room.roleHistory["1_2"].actions.at(-1), {type: "blackmail", roles: ["6_1"], gold});
+    assert.deepEqual(game.room.roleHistory["2_2"].actions.map(action => action.type), ["resource"]);
+    const reveal = messages.find(m => m.data?.roleEffects?.some(e => e.type === "roses")).data;
+    assert.deepEqual(reveal.payoutReceipts, [
+        {slot: 0, character: "1_2", role: "2_2", gold, cards: 0},
+        {slot: 2, character: "6_1", role: "2_2", gold: -gold, cards: 0}
+    ]);
+    assert.equal(reveal.abilityGain.gold, 1);
+    assert.equal(game.room.playerGold[2], 1);
+    assert.equal(game.getSnapshot().room.payoutReceipts, undefined);
 });
 
 test("the Thief's transfer appears on its controller and victim only when gold is stolen", () => {
@@ -540,14 +611,19 @@ test("stealing from or paying a threat to another own character adds no loss rec
     assert.equal(stolen.game.room.playerGold[1], 3);
     assert.deepEqual(stolen.messages.flatMap(m => m.data?.payoutReceipts || []).filter(r => r.role === "2_1"), []);
 
-    const paid = drafted([["2_2", "4_1"], ["5_1"], ["6_1"], ["8_1"]]);
-    act(paid.game, 0, "threat-character", "4_1", "5_1");
-    finish(paid.game);
-    act(paid.game, 0, "take-resources", "coins");
-    paid.game.room.playerGold[0] = 7;
-    act(paid.game, 0, "blackmailed-response", "yes");
-    assert.equal(paid.game.room.playerGold[0], 7);
-    assert.ok(!paid.messages.flatMap(m => m.data?.payoutReceipts || []).some(r => r.role === "2_2" && r.gold < 0));
+    for (const pay of [true, false]) {
+        const {game, messages} = drafted([["2_2", "4_1"], ["5_1"], ["6_1"], ["8_1"]]);
+        act(game, 0, "threat-character", "4_1", "5_1");
+        finish(game);
+        act(game, 0, "take-resources", "coins");
+        game.room.playerGold[0] = 7;
+        act(game, 0, "blackmailed-response", pay ? "yes" : "no");
+        if (!pay) act(game, 0, "blackmailed-open", "yes");
+        assert.equal(game.room.playerGold[0], 7);
+        const receipts = messages.flatMap(m => m.data?.payoutReceipts || []).filter(r => r.role === "2_2");
+        assert.ok(!receipts.some(r => r.gold < 0));
+        if (!pay) assert.deepEqual(receipts, []);
+    }
 });
 
 test("the Witch who plays Bandit owns the receipts; the Witch who takes a marked role inherits its ongoing effect", () => {

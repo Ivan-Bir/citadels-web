@@ -5,7 +5,12 @@
   "private": true,
   "files": [
     "module.js",
+    "room-privacy.js",
     "utils.js",
+    "bot/*.mjs",
+    "bot/seats.cjs",
+    "bot/tools/local-journal.cjs",
+    "bot/tools/journal-report.cjs",
     "public",
     "district-scoring.js"
   ],

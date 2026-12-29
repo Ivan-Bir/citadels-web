@@ -7,7 +7,7 @@ const emotes = require("../public/emotes");
 const {playingRoom} = require("../test-support/game.cjs");
 
 test("the emote ID matches a shipped sticker; quick choices tolerate old and unavailable storage", () => {
-    const ids = Object.keys(emotes.labels);
+    const ids = emotes.ids;
     assert.equal(ids.length, 28);
     const images = path.resolve(__dirname, "../public/emotes");
     const names = ids.map(id => id + ".webp").sort();

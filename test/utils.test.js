@@ -39,25 +39,25 @@ test("unique district lists are independent copies containing only special cards
 });
 
 test("explicitly empty basic counts produce an empty deck without selected specials", () => {
-    assert.deepEqual(createDeck(2, [], false, {}), []);
-    assert.deepEqual(createDeck(2, [], false, {manor: 0, tavern: 0}), []);
+    assert.deepEqual(createDeck(2, [], {}), []);
+    assert.deepEqual(createDeck(2, [], {manor: 0, tavern: 0}), []);
     assert.equal(createDeck(2, []).length, 54);
 });
 
-test("onlyFilter ignores base counts and preserves the selected special list", () => {
+test("an empty basic deck allows only the selected special cards", () => {
     const selected = Object.freeze(["museum", "library"]);
-    const counts = Object.freeze({manor: 99});
-    const deck = createDeck(4, selected, true, counts);
+    const counts = Object.freeze({});
+    const deck = createDeck(4, selected, counts);
     assert.deepEqual(deck.map(card => card.type).sort(), ["library", "museum"]);
     assert.ok(deck.every(card => card.kind === 9));
-    assert.deepEqual(createDeck(4, [], true, counts), []);
+    assert.deepEqual(createDeck(4, [], counts), []);
 });
 
 test("separate deck builds and duplicate copies never share mutable cards", () => {
     const selected = Object.freeze(["library"]);
     const counts = Object.freeze({manor: 3});
-    const first = createDeck(4, selected, false, counts);
-    const second = createDeck(4, selected, false, counts);
+    const first = createDeck(4, selected, counts);
+    const second = createDeck(4, selected, counts);
     assert.equal(first.length, 4);
     assert.equal(new Set(first.concat(second)).size, 8);
     const manor = first.find(card => card.type === "manor");

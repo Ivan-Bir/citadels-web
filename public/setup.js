@@ -37,7 +37,8 @@
         framework: {name: "Строительные леса", type: 9, cost: 3, quantity: 1},
         arsenal: {name: "Оружейная", type: 9, cost: 3, quantity: 1},
         observatory: {name: "Обсерватория", type: 9, cost: 4, quantity: 1},
-        poor_house: {name: "Богадельня", type: 9, cost: 4, quantity: 1},
+        poor_house: {name: "Богадельня", type: 9, cost: 4, quantity: 1,
+            description: "Если в конце вашего хода у вас нет золота, получите 1 золотой (всего не более 4 золотых)"},
         monument: {name: "Монумент", type: 9, cost: 5, quantity: 1,
             description: "Считается за 2 квартала, если слева построено меньше 4-х кварталов"},
         basilica: {name: "Базилика", type: 9, cost: 4, quantity: 1},
@@ -65,10 +66,10 @@
             description: "Не имеет типа квартала. В конце игры получите 2 дополнительных очка.",
             image: "/citadels/cards/stone_bridge.jpg", fullCardImage: true},
         catacombs: {name: "Катакомбы", type: 9, cost: 2, quantity: 1,
-            description: "Не учитывается в счет кварталов для строительства города. В конце игры получите 2 дополнительных очка",
+            description: "Один раз в ход получите 1 золотой (всего не более 3). Не учитывается в счет кварталов для строительства города",
             image: "/citadels/cards/catacombs.jpg", fullCardImage: true},
-        architects_workshop: {name: "Мастерская зодчих", type: 9, cost: 4, quantity: 1,
-            description: "Раз в ход за 3 золотых снизьте плату за строительство всех карт вашей руки на 1 до конца игры",
+        architects_workshop: {name: "Мастерская зодчих", type: 9, cost: 5, quantity: 1,
+            description: "Раз в ход за 2 золотых снизьте плату за строительство всех карт вашей руки на 1 до конца игры",
             image: "/citadels/cards/architects_workshop.jpg", fullCardImage: true},
         winery: {name: "Винодельня", type: 9, cost: 3, quantity: 1,
             description: "После 5 завершений раунда даёт 3 дополнительных очка",
@@ -80,7 +81,7 @@
             description: "Раз в ход тайно выберите персонажа для сброса в следующем раунде",
             image: "/citadels/cards/conspirators_house.jpg", fullCardImage: true},
         divination_tower: {name: "Башня прорицателя", type: 9, cost: 3, quantity: 1,
-            description: "Раз в ход посмотрите столько верхних карт колоды, сколько берёте при выборе ресурса „карты“, не меняя их порядка",
+            description: "Один раз в ход посмотрите 3 верхние карты колоды",
             image: "/citadels/cards/divination_tower.jpg", fullCardImage: true},
         artisans_court: {name: "Ремесленный двор", type: 9, cost: 4, quantity: 1,
             description: "В конце хода получите 1 золотой, если размер вашего города не увеличился",
@@ -105,9 +106,16 @@
         flea_market: {name: "Барахолка", type: 9, cost: 2, quantity: 1,
             description: "Раз в свой ход можете сбросить 1 карту из руки, чтобы взять 1 карту из колоды.",
             image: "/citadels/cards/flea_market.jpg", fullCardImage: true},
+        // Сохраняем исходный ID для сетапов и снимков партий
+        masons_guild: {name: "Фонтан удачи", type: 9, cost: 5, quantity: 1,
+            description: "В конце вашего хода снижает стоимость постройки случайного квартала в руке на 1 золотой до конца игры",
+            image: "/citadels/cards/fountain_of_fortune.jpg", fullCardImage: true},
         old_chest: {name: "Старый сундук", type: 9, cost: 1, quantity: 1,
             description: "При разрушении этого квартала его владелец получает 3 золотых.",
-            image: "/citadels/cards/old_chest.jpg", fullCardImage: true}
+            image: "/citadels/cards/old_chest.jpg", fullCardImage: true},
+        money_changers: {name: "Филармония", type: 9, cost: 6, quantity: 1,
+            description: "Вы можете получать доход за кварталы своего цвета золотом и картами в любом сочетании",
+            image: "/citadels/cards/money_changers.jpg", fullCardImage: true}
     };
 
     const FORMAT = "citadels-setup";
@@ -341,12 +349,20 @@
         return result;
     }
 
+    const resourceDefaults = {resourceGold: 2, resourceCards: 2};
     function normalizeRules(value = {}) {
         assertObject(value, "Правила партии");
-        assertKeys(value, ["citySize", "bonuses", "preventRepeatedRandomDiscard", "duplicateLimit", "diplomatCompleteCity", "magistrateOverLimit", "banditShareOnMagicianExchange"], "Правила партии");
+        assertKeys(value, ["citySize", "resourceGold", "resourceCards", "bonuses", "preventRepeatedRandomDiscard", "preventRoyalDiscard",
+            "predictableDiscard", "hidePlayerNames", "duplicateLimit", "diplomatCompleteCity", "magistrateOverLimit", "banditShareOnMagicianExchange"], "Правила партии");
         const citySize = own(value, "citySize") ? value.citySize : null;
         if (citySize !== null && (!Number.isInteger(citySize) || citySize < 2 || citySize > 10))
             throw new Error("Размер завершённого города: укажите целое число от 2 до 10.");
+        const resourceGold = own(value, "resourceGold") ? value.resourceGold : resourceDefaults.resourceGold;
+        const resourceCards = own(value, "resourceCards") ? value.resourceCards : resourceDefaults.resourceCards;
+        if (!Number.isSafeInteger(resourceGold) || resourceGold < 1)
+            throw new Error("Монеты при получении ресурса: укажите целое положительное число.");
+        if (!Number.isSafeInteger(resourceCards) || resourceCards < 1)
+            throw new Error("Карты на выбор при получении ресурса: укажите целое положительное число.");
         const suppliedBonuses = own(value, "bonuses") ? value.bonuses : {};
         assertObject(suppliedBonuses, "Бонусные очки");
         assertKeys(suppliedBonuses, ["firstCity", "otherCities", "allColors"], "Бонусные очки");
@@ -355,9 +371,17 @@
             if (!Number.isSafeInteger(bonuses[key]) || bonuses[key] < 0)
                 throw new Error("Бонусные очки: укажите целое неотрицательное число.");
         });
-        const preventRepeatedRandomDiscard = own(value, "preventRepeatedRandomDiscard") ? value.preventRepeatedRandomDiscard : false;
-        if (typeof preventRepeatedRandomDiscard !== "boolean")
-            throw new Error("Запрет повторного случайного сброса: ожидается логическое значение.");
+        const switches = {};
+        for (const [key, label] of Object.entries({
+            preventRepeatedRandomDiscard: "Запрет повторного случайного сброса",
+            preventRoyalDiscard: "Запрет случайного сброса Короля и Патриция",
+            predictableDiscard: "Предсказуемый сброс сверху вниз",
+            hidePlayerNames: "Скрыть ники игроков"
+        })) {
+            switches[key] = own(value, key) ? value[key] : false;
+            if (typeof switches[key] !== "boolean")
+                throw new Error(label + ": ожидается логическое значение.");
+        }
         const duplicateLimit = own(value, "duplicateLimit") ? value.duplicateLimit : 0;
         if (!Number.isSafeInteger(duplicateLimit) || duplicateLimit < 0)
             throw new Error("Базовый лимит повторяющихся карт: укажите целое неотрицательное число.");
@@ -368,7 +392,7 @@
         const banditShareOnMagicianExchange = own(value, "banditShareOnMagicianExchange") ? value.banditShareOnMagicianExchange : false;
         if (typeof banditShareOnMagicianExchange !== "boolean")
             throw new Error("Второй жетон Разбойницы при обмене карт Магом: ожидается логическое значение.");
-        return {citySize, bonuses, preventRepeatedRandomDiscard, duplicateLimit, diplomatCompleteCity, magistrateOverLimit, banditShareOnMagicianExchange};
+        return {citySize, resourceGold, resourceCards, bonuses, ...switches, duplicateLimit, diplomatCompleteCity, magistrateOverLimit, banditShareOnMagicianExchange};
     }
 
     function getStartingResources(value, firstCrown) {
@@ -399,26 +423,40 @@
             throw new Error("Неверный индекс первого владельца короны.");
         const kinds = groups.map(group => group.type).concat(9);
         if (unique > (countsByType[9] || 0)) return null;
+        const includeSpecials = !starting.exactUnique && countsByType[9] > 0;
+        const availableColors = kinds.filter(kind => countsByType[kind] && (kind !== 9 || includeSpecials)).length;
         const source = players + kinds.length, sink = source + 1;
         const residual = Array.from({length: sink + 1}, () => Array(sink + 1).fill(0));
         kinds.forEach((kind, i) => {
             residual[players + i][sink] = (countsByType[kind] || 0) - (kind === 9 ? unique : 0);
         });
+        const neighbors = residual.map(row => reorder(Array.from(row.keys())));
+        let missing = cards - unique;
         for (let seat = 0; seat < players; seat++) {
             const handSize = starting.handSize - (seat === firstCrownIndex ? starting.firstCrownReduction.cards : 0);
             const remaining = handSize - starting.minUnique;
-            const limit = starting.exactUnique ? Math.ceil(remaining / 4) : Math.ceil(handSize / 5);
-            if (!starting.exactUnique && starting.minUnique > limit) return null;
-            const extraSpecials = starting.exactUnique ? 0 : limit - starting.minUnique;
+            const total = includeSpecials ? handSize : remaining;
+            const limit = Math.ceil(total / (includeSpecials ? 5 : 4));
+            if (includeSpecials && starting.minUnique > limit) return null;
+            const minimum = Math.floor(total / Math.max(availableColors, includeSpecials ? 5 : 4));
             residual[source][seat] = remaining;
-            kinds.forEach((kind, i) => {
-                residual[seat][players + i] = kind === 9 ? extraSpecials : limit;
-            });
+            for (const color of neighbors[seat]) {
+                if (color < players || color >= source) continue;
+                const kind = kinds[color - players];
+                const guaranteed = kind === 9 ? starting.minUnique : 0;
+                const capacity = kind === 9 && !includeSpecials ? 0 : limit - guaranteed;
+                // Reserve an equal share before extras, leaving room for guaranteed specials
+                const share = Math.min(minimum, Math.floor((countsByType[kind] || 0) / players));
+                const reserved = Math.min(residual[source][seat], capacity, Math.max(0, share - guaranteed));
+                residual[seat][color] = capacity - reserved;
+                residual[color][seat] = reserved;
+                residual[color][sink] -= reserved;
+                residual[source][seat] -= reserved;
+                missing -= reserved;
+            }
         }
         // Reverse edges allow moving an earlier allocation when a later seat needs
         // a scarce color. Validation uses stable order; the deal shuffles each node's choices.
-        const neighbors = residual.map(row => reorder(Array.from(row.keys())));
-        let missing = cards - unique;
         while (missing > 0) {
             const parent = Array(sink + 1).fill(-1);
             const queue = [source];
@@ -525,6 +563,20 @@
         return city.filter(card => card.type === typeId).length;
     }
 
+    const poorHouseCapacity = 4;
+    function getPoorHouseGold(card) {
+        return card.type === "poor_house" ? card.poorHouseGold ?? poorHouseCapacity : 0;
+    }
+
+    function getPoorHouseIncome(city) {
+        return city.reduce((total, card) => total + Number(getPoorHouseGold(card) > 0), 0);
+    }
+
+    const catacombsCapacity = 3;
+    function getCatacombsGold(card) {
+        return card.type === "catacombs" ? card.catacombsGold ?? catacombsCapacity : 0;
+    }
+
     function getCityDistrictCount(city) {
         return city.reduce((size, card) => {
             if (card.type === "catacombs") return size;
@@ -538,6 +590,9 @@
         if (character === "7_4" && building.cost < 4) return "Коллекционер может строить кварталы номиналом от 4";
         if (character === "9_4") return "Реставратор может только заменять кварталы";
         return null;
+    }
+    function hasColorIncome(character) {
+        return own(characterNames, character) && [4, 5, 6, 8].includes(Number(character[0])) && character !== "6_2";
     }
     function hasUnlimitedColorBuild(character, building) {
         const kind = getDistrictType(building);
@@ -555,8 +610,19 @@
     function getColorIncome(city, color) {
         return city.reduce((income, card) => income + getDistrictIncome(card, color), 0);
     }
-    function getResourceCardCount(city) {
-        return 2 + countDistricts(city, "observatory");
+    function getCharacterIncome(city, character) {
+        if (!hasColorIncome(character)) return 0;
+        return getColorIncome(city, Number(character[0])) * (character === "5_4" ? 2 : 1);
+    }
+    function canSplitIncome(city, character) {
+        return character === "4_4" || character === "5_2"
+            || (hasColorIncome(character) && city.some(card => card.type === "money_changers"));
+    }
+    function getResourceGold(city, rules) {
+        return (rules?.resourceGold ?? resourceDefaults.resourceGold) + countDistricts(city, "gold_mine");
+    }
+    function getResourceCardCount(city, rules) {
+        return (rules?.resourceCards ?? resourceDefaults.resourceCards) + countDistricts(city, "observatory");
     }
     function getGreatWallCount(city) {
         return countDistricts(city, "great_wall");
@@ -683,7 +749,7 @@
         for (const card of city) {
             if (card.type === "dragon_gate") add(card.type, 3);
             if (card.type === "basilica") add(card.type, oddCosts);
-            if (card.type === "stone_bridge" || card.type === "catacombs") add(card.type, 2);
+            if (card.type === "stone_bridge") add(card.type, 2);
             if (card.type === "winery" && card.wineAge >= 5) add(card.type, 3);
             if (card.type === "map_room") add(card.type, handCount);
             if (card.type === "imperial_treasury") add(card.type, gold);
@@ -900,7 +966,9 @@
         normalizeTimerSettings, normalizeStarting, normalizeRules, normalizeSetup,
         getStartingResources, getStartingRequirements, getBalancedStartingPlan, balancedDealError, createDraftStore,
         calculateDistrictScore, calculateDistrictScoreDetails, getPlayerScoreDetails, getGameEndReason,
-        getDistrictType, countDistricts, getCityDistrictCount, getBuildCost, getCharacterBuildRestriction, hasUnlimitedColorBuild, getDistrictIncome, getColorIncome, getResourceCardCount, getGreatWallCount, canAddDistrict,
+        poorHouseCapacity, getPoorHouseGold, getPoorHouseIncome, catacombsCapacity, getCatacombsGold,
+        getDistrictType, countDistricts, getCityDistrictCount, getBuildCost, getCharacterBuildRestriction, hasUnlimitedColorBuild,
+        hasColorIncome, getDistrictIncome, getColorIncome, getCharacterIncome, canSplitIncome, getResourceGold, getResourceCardCount, getGreatWallCount, canAddDistrict,
         getKeepProtection, getStrategistTarget, getRestorationReason,
         parseSetup, serializeSetup, getDefaultSetup, getDeckSummary, getCitySize, getStartErrors, getCreatorErrors
     };

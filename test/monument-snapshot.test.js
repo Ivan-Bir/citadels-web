@@ -9,7 +9,7 @@ const snapshotOf = game => JSON.parse(JSON.stringify(game.getSnapshot()));
 test("Tower and Workshop costs migrate in a running game and retain their printed costs in a finished game", () => {
     const {game} = playingRoom();
     game.room.playerDistricts[0] = [{...district("divination_tower"), cost: 4, decoration: 1}];
-    game.state.players[0].hand = [{...district("architects_workshop"), cost: 5, buildDiscount: 2}];
+    game.state.players[0].hand = [{...district("architects_workshop"), cost: 4, buildDiscount: 2}];
     for (const active of [true, false]) {
         const saved = snapshotOf(game);
         if (!active) { saved.room.phase = 0; saved.room.gameEndReason = "stopped"; }
@@ -17,7 +17,7 @@ test("Tower and Workshop costs migrate in a running game and retain their printe
         restored.setSnapshot(saved);
         assert.equal(restored.room.playerDistricts[0][0].cost, active ? 3 : 4);
         assert.equal(restored.room.playerDistricts[0][0].decoration, 1);
-        assert.equal(restored.state.players[0].hand[0].cost, active ? 4 : 5);
+        assert.equal(restored.state.players[0].hand[0].cost, active ? 5 : 4);
         assert.equal(restored.state.players[0].hand[0].buildDiscount, 2);
         restored.clearTurnTimer();
     }

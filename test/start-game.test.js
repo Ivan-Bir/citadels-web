@@ -714,3 +714,89 @@ test("restoring a snapshot drops obsolete form drafts but preserves the last gam
     assert.ok(messages.filter(message => message.event === "state").every(message => !("gameSetup" in message.data)));
     game.clearTurnTimer(); restored.clearTurnTimer();
 });
+
+test("one discard follows the selected ranks in a loop, open first, including a protected fourth rank", () => {
+    for (const [players, size] of [[2, 8], [3, 9], [4, 9], [5, 8], [6, 8], [7, 8], [8, 9]]) {
+        const {game} = createRoom(players);
+        const pack = setup.getDefaultSetup(players);
+        const roles = [...chars];
+        roles[3] = "4_3";
+        if (size === 9) roles.push("9_1");
+        const rules = {predictableDiscard: true, preventRepeatedRandomDiscard: true, preventRoyalDiscard: true};
+        game.userEvent("host", "start-game", [roles, pack.districts.unique, null, timer, pack.districts.basic, {rules}]);
+        for (let round = 0; round < size + 2; round++) {
+            const {room, state} = game;
+            assert.equal(room.phase, 1);
+            const expected = roles[round % size];
+            const open = players < 4 ? 0 : Math.max(0, size - players - 2);
+            assert.equal(room.characterFace.length, open);
+            assert.equal(state.discarded.length, 1);
+            assert.equal((open ? room.characterFace : state.discarded)[0], expected);
+            assert.equal(state.randomDiscards.length, open);
+            assert.ok(!state.characterDeck.includes(expected));
+            assert.ok(!state.randomDiscards.includes("4_3"));
+            assert.ok(!state.randomDiscards.some(id => state.previousRandomDiscards.includes(id)));
+            assert.deepEqual([ ...state.characterDeck, ...state.discarded, ...room.characterFace ].sort(), roles);
+            finishTestRound(game);
+        }
+    }
+});
+
+test("random protection covers both royal roles, including three-player mid-draft discards", () => {
+    for (const players of [3, 4, 5, 6, 7, 8]) for (const royal of ["4_1", "4_3"]) {
+        const {game} = createRoom(players);
+        const config = setup.getDefaultSetup(players);
+        config.characters[3] = royal;
+        if (players === 4) config.characters.push("9_1");
+        game.userEvent("host", "start-game", [config.characters, config.districts.unique, null, timer,
+            config.districts.basic, {rules: {preventRoyalDiscard: true, preventRepeatedRandomDiscard: true}}]);
+        for (let round = 0; round < 12; round++) {
+            assert.equal(game.room.phase, 1);
+            if (players === 3) {
+                for (let i = 0; i < 3; i++) game.slotEventHandlers["take-character"](game.room.currentPlayer,
+                    game.state.characterDeck.findIndex(id => id !== royal));
+                assert.equal(game.state.randomDiscards.length, 2);
+            }
+            assert.ok(game.state.characterDeck.includes(royal));
+            finishTestRound(game);
+        }
+    }
+});
+
+test("the House still removes a protected King and consumes the closed discard before the ordered one", () => {
+    for (const players of [5, 6]) {
+        const {game} = createRoom(players);
+        game.userEvent("host", "start-game", [chars, [], null, timer, setup.getDefaultBasicCounts(),
+            {rules: {preventRoyalDiscard: true, predictableDiscard: true}}]);
+        game.state.pendingConspiracies = [{ownerSlot: 0, sourceId: "house", characterId: "4_1"}];
+        finishTestRound(game);
+        assert.deepEqual(game.room.characterFace, players === 5 ? ["2_1"] : []);
+        assert.deepEqual(game.state.discarded, []);
+        assert.ok(!game.state.characterDeck.includes("4_1"));
+        assert.equal(game.state.characterDeck.includes("2_1"), players === 6);
+    }
+});
+
+test("timed-out duel discards protect the King while a deliberate ban may still remove him", async t => {
+    const {game} = createRoom(2);
+    game.userEvent("host", "start-game", [chars, [], null, timer, setup.getDefaultBasicCounts(),
+        {rules: {preventRoyalDiscard: true}}]);
+    while (game.state.players[game.room.currentPlayer].action === "choose") {
+        const index = game.state.characterDeck.findIndex(id => id !== "4_1");
+        game.slotEventHandlers["take-character"](game.room.currentPlayer, index);
+    }
+    const slot = game.room.currentPlayer;
+    const saved = JSON.parse(JSON.stringify(game.getSnapshot()));
+    const king = game.state.characterDeck.indexOf("4_1");
+    assert.ok(king >= 0);
+    game.slotEventHandlers["discard-character"](slot, king);
+    assert.ok(!game.state.characterDeck.includes("4_1"));
+    saved.room.timer = {kind: "character", character: saved.room.currentCharacter, ownerSlot: slot, endsAt: Date.now() - 1};
+    t.mock.method(Math, "random", () => (king + .5) / saved.state.characterDeck.length);
+    const restored = createRoom(2).game;
+    t.after(() => restored.clearTurnTimer());
+    restored.setSnapshot(saved);
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(restored.state.characterDeck.includes("4_1"));
+    assert.equal(restored.state.characterDeck.length, game.state.characterDeck.length);
+});

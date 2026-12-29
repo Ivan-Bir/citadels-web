@@ -1,0 +1,113 @@
+{
+  "format": "citadels-setup",
+  "version": 2,
+  "districts": {
+    "basic": {
+      "manor": 5,
+      "castle": 4,
+      "palace": 3,
+      "tavern": 5,
+      "market": 4,
+      "trading_post": 3,
+      "docks": 3,
+      "harbor": 3,
+      "town_hall": 2,
+      "temple": 3,
+      "church": 3,
+      "monastery": 3,
+      "cathedral": 2,
+      "watchtower": 3,
+      "prison": 3,
+      "barracks": 3,
+      "fortress": 2,
+      "stone_bridge": 0,
+      "seminary": 0,
+      "sloboda": 1,
+      "exchange": 1,
+      "papal_residence": 1,
+      "citadel": 1
+    },
+    "unique": {
+      "secret_vault": 1,
+      "stable": 1,
+      "haunted_quarter": 1,
+      "keep": 1,
+      "memorial": 1,
+      "framework": 1,
+      "arsenal": 1,
+      "observatory": 1,
+      "poor_house": 1,
+      "monument": 1,
+      "basilica": 1,
+      "museum": 1,
+      "quarry": 1,
+      "ivory_tower": 1,
+      "well_of_wishes": 1,
+      "factory": 1,
+      "map_room": 1,
+      "capitol": 1,
+      "necropolis": 1,
+      "imperial_treasury": 1,
+      "forgery": 1,
+      "laboratory": 1,
+      "school_of_magic": 1,
+      "den_of_thieves": 1,
+      "dragon_gate": 1,
+      "park": 1,
+      "great_wall": 1,
+      "library": 1,
+      "gold_mine": 1,
+      "catacombs": 1,
+      "architects_workshop": 1,
+      "winery": 1,
+      "mirror_hall": 1,
+      "divination_tower": 1,
+      "artisans_court": 1,
+      "judicial_chamber": 1,
+      "flea_market": 1,
+      "old_chest": 1
+    }
+  },
+  "characters": [
+    "1_1",
+    "2_1",
+    "3_1",
+    "4_1",
+    "5_1",
+    "6_1",
+    "7_1",
+    "8_1",
+    "9_3"
+  ],
+  "timer": {
+    "enabled": false,
+    "preset": "normal",
+    "characterDurationMs": 70000,
+    "mainDurationMs": 60000,
+    "responseDurationMs": 18000
+  },
+  "starting": {
+    "handSize": 4,
+    "minUnique": 0,
+    "gold": 2,
+    "exactUnique": false,
+    "balanced": false,
+    "firstCrownReduction": {
+      "cards": 0,
+      "gold": 0
+    }
+  },
+  "rules": {
+    "citySize": null,
+    "bonuses": {
+      "firstCity": 4,
+      "otherCities": 2,
+      "allColors": 3
+    },
+    "preventRepeatedRandomDiscard": false,
+    "duplicateLimit": 0,
+    "diplomatCompleteCity": false,
+    "magistrateOverLimit": false,
+    "banditShareOnMagicianExchange": false
+  }
+}

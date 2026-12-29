@@ -33,6 +33,82 @@ test('Vizier divides three noble sources between gold and two cards once', () =>
     assert.equal(game.room.playerHand[1], size + 2);
 });
 
+test('Philharmonic Hall lets each colour split the full income once, without adding sources', () => {
+    for (const [role, source, cards, coins] of [
+        ['4_1', 'sloboda', 3, 0], ['4_2', 'sloboda', 1, 2], ['4_3', 'sloboda', 0, 3],
+        ['5_1', 'temple', 1, 1], ['5_3', 'papal_residence', 1, 2], ['5_4', 'temple', 1, 3],
+        ['6_1', 'exchange', 2, 1], ['6_3', 'exchange', 3, 0], ['6_4', 'exchange', 2, 1],
+        ['8_1', 'citadel', 0, 3], ['8_2', 'citadel', 2, 1], ['8_3', 'citadel', 1, 2], ['8_4', 'citadel', 3, 0]
+    ]) {
+        const game = enterTurn(role, ['money_changers', source, 'school_of_magic', 'money_changers']);
+        const {room} = game;
+        const gold = room.playerGold[1], hand = room.playerHand[1];
+        for (const invalid of [-1, 0.5, '1', cards + coins + 1])
+            event(game, 1, 'mixed-income', invalid, room.turnId);
+        event(game, 1, 'mixed-income', cards, room.turnId - 1);
+        if (role !== '6_4') event(game, 1, 'take-income', room.turnId);
+        assert.equal(room.incomeAction, true, role);
+        event(game, 1, 'mixed-income', cards, room.turnId);
+        event(game, 1, 'take-income', room.turnId);
+        event(game, 1, 'mixed-income', 0, room.turnId);
+        assert.equal(room.incomeAction, false, role);
+        assert.equal(room.playerGold[1], gold + coins, role);
+        assert.equal(room.playerHand[1], hand + cards, role);
+        assert.equal(game.state.players[1].moneylenderPoints || 0, 0);
+    }
+});
+
+test('Abbot and Vizier have the same income choices with or without the Philharmonic Hall', () => {
+    for (const [role, source] of [['5_2', 'papal_residence'], ['4_4', 'sloboda']]) {
+        for (const city of [[source], [source, 'money_changers']]) {
+            for (const cards of [0, 1, 2]) {
+                const game = enterTurn(role, city);
+                const {room} = game;
+                const gold = room.playerGold[1], hand = room.playerHand[1];
+                event(game, 1, 'mixed-income', cards, room.turnId);
+                assert.equal(room.incomeAction, false, role);
+                assert.equal(room.playerGold[1], gold + 2 - cards, role);
+                assert.equal(room.playerHand[1], hand + cards, role);
+            }
+        }
+    }
+});
+
+test('Moneylender may still take points instead of splitting trade income', () => {
+    const game = enterTurn('6_4', ['money_changers', 'exchange']);
+    const hand = game.room.playerHand[1];
+    event(game, 1, 'take-income', game.room.turnId);
+    event(game, 1, 'mixed-income', 1, game.room.turnId);
+    assert.equal(game.state.players[1].moneylenderPoints, 2);
+    assert.equal(game.room.playerGold[1], 4);
+    assert.equal(game.room.playerHand[1], hand);
+});
+
+test('only the current city enables the split, including immediately after construction', () => {
+    const game = enterTurn('4_1', ['manor']);
+    game.room.playerDistricts[0] = [district('money_changers')];
+    game.room.playerGold[1] = 6;
+    game.state.players[1].hand = [district('money_changers')];
+    game.room.playerHand[1] = 1;
+    event(game, 1, 'mixed-income', 1, game.room.turnId);
+    assert.equal(game.room.incomeAction, true);
+    event(game, 1, 'build', 0);
+    assert.equal(game.room.playerGold[1], 0);
+    event(game, 1, 'mixed-income', 1, game.room.turnId);
+    assert.equal(game.room.playerHand[1], 1);
+    assert.equal(game.room.incomeAction, false);
+});
+
+test('Philharmonic Hall grants no colour income to the Alchemist or Architect', () => {
+    for (const role of ['6_2', '7_1']) {
+        const game = enterTurn(role, ['money_changers', 'market', 'school_of_magic']);
+        const hand = game.room.playerHand[1];
+        assert.equal(game.room.incomeAction, false);
+        event(game, 1, 'mixed-income', 1, game.room.turnId);
+        assert.equal(game.room.playerHand[1], hand);
+    }
+});
+
 test('Vizier and Trader preserve one ordinary build while building their own colour repeatedly', () => {
     for (const [role, types] of [['4_4', ['manor', 'sloboda', 'castle']], ['6_3', ['market', 'tavern', 'docks']]]) {
         const game = enterTurn(role, []);

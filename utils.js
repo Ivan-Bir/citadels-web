@@ -1,17 +1,19 @@
-const setup = require("./public/setup");
+const setup = typeof module === "object" ? require("./public/setup") : globalThis.CitadelsSetup;
 const districts = setup.districts;
 
-const shuffle = array => {
+const shuffleWith = (array, random) => {
     for (let i = array.length - 1; i > 0; i--) {
-        let j = Math.floor(Math.random() * (i + 1));
+        let j = Math.floor(random() * (i + 1));
         [array[i], array[j]] = [array[j], array[i]];
     }
     return array;
 };
 
-const createDeck = (players, districtsFilter, onlyFilter, basicCounts) => {
+const shuffle = array => shuffleWith(array, Math.random);
+
+const createDeck = (players, districtsFilter, basicCounts) => {
     const selected = setup.normalizeUniqueDistricts(districtsFilter, players);
-    const counts = setup.normalizeBasicCounts(onlyFilter ? {} : basicCounts);
+    const counts = setup.normalizeBasicCounts(basicCounts);
     const deck = [];
     Object.keys(districts).forEach(key => {
         const district = districts[key];
@@ -29,21 +31,21 @@ const discardDistrictCards = (state, cards) => {
     state.districtDiscard.push(...cards.splice(0));
 };
 
-const drawDistrictCards = (state, count) => {
+const drawDistrictCards = (state, count, random = Math.random) => {
     if (!Number.isSafeInteger(count) || count < 0)
         throw new Error("Неверное количество карт для добора.");
     const drawn = [];
     while (drawn.length < count) {
         if (!state.districtDeck.length) {
             if (!state.districtDiscard.length) break;
-            state.districtDeck.push(...shuffle(state.districtDiscard.splice(0)));
+            state.districtDeck.push(...shuffleWith(state.districtDiscard.splice(0), random));
         }
         drawn.push(...state.districtDeck.splice(0, count - drawn.length));
     }
     return drawn;
 };
 
-const drawCollectorCards = (state, basis, {specialOnly = false} = {}) => {
+const drawCollectorCards = (state, basis, {specialOnly = false, random = Math.random} = {}) => {
     const missing = new Set([4, 5, 6, 8, 9]);
     for (const card of basis) missing.delete(setup.getDistrictType(card));
     const drawn = [];
@@ -66,7 +68,7 @@ const drawCollectorCards = (state, basis, {specialOnly = false} = {}) => {
     };
     searchDeck();
     if (drawn.length < 2 && state.districtDiscard.length) {
-        state.districtDeck.push(...shuffle(state.districtDiscard.splice(0)));
+        state.districtDeck.push(...shuffleWith(state.districtDiscard.splice(0), random));
         searchDeck();
     }
     return drawn;
@@ -122,16 +124,19 @@ const dealStartingHands = (deck, players, starting, firstCrownIndex = 0) => {
 };
 
 // Only server-generated discards belong here; manual duel discards stay unrestricted.
-const takeRandomCharacters = (deck, count, excluded = [], protectCrown = false) => {
+const takeRandomCharacters = (deck, count, excluded = [], protectCrown = false, random = Math.random) => {
     if (!Number.isSafeInteger(count) || count < 0)
         throw new Error("Неверное количество случайно сбрасываемых персонажей.");
     const candidates = deck.filter(id => !excluded.includes(id) && (!protectCrown || !id.startsWith("4_")));
     if (candidates.length < count)
         throw new Error("Недостаточно персонажей для случайного сброса без повторений.");
-    const selected = shuffle(candidates).slice(0, count);
+    const selected = shuffleWith(candidates, random).slice(0, count);
     selected.forEach(id => deck.splice(deck.indexOf(id), 1));
     return selected;
 };
 
-module.exports = {districts, shuffle, createDeck, getUniqueDistricts,
+const utils = {districts, shuffle, createDeck, getUniqueDistricts,
     discardDistrictCards, drawDistrictCards, drawCollectorCards, dealStartingHands, takeRandomCharacters};
+
+if (typeof module === "object") module.exports = utils;
+else globalThis.CitadelsUtils = utils;

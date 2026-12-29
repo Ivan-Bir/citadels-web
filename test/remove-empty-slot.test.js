@@ -344,18 +344,21 @@ test("a Shaman's target stays at the table until the card exchange is complete",
     assert.ok(state.districtDiscard.includes(gift));
 });
 
-test("a correct Puppeteer prediction still counts for the second reward when its player leaves", t => {
+test("both predictions pay two in a five-player round even after a seat is removed", t => {
     const roles = [...chars];
     roles[0] = "1_4";
     const {game, state, room} = table(t, {roles, assignments: ["1_4", "3_1", "4_1", "5_1", "6_1"]});
-    room.puppeteerMarks = [{slot: 1, predicted: true}, {slot: 2, predicted: true}];
-    state.players[0].puppeteerGuesses = [{slot: 1, guess: "3_1"}, {slot: 2, guess: "4_1"}];
+    state.players[0].puppeteerGuesses = [];
+    state.players[0].action = "puppeteer-predict";
+    room.puppeteerMarks = [{slot: 1}, {slot: 2}];
+    game.userEvent("host", "puppeteer-guess", [room.turnId, 1, "3_1"]);
+    game.userEvent("host", "puppeteer-guess", [room.turnId, 2, "4_1"]);
     const gold = room.playerGold[0];
     game.userEvent("host", "end-turn", []);
-    assert.equal(room.playerGold[0], gold + 1);
+    assert.equal(room.playerGold[0], gold + 2);
     vacate(game, 1);
     remove(game, 1);
     assert.equal(room.currentCharacter, "4_1");
-    assert.equal(room.playerGold[0], gold + 3);
+    assert.equal(room.playerGold[0], gold + 4);
     assert.deepEqual(room.puppeteerMarks.map(mark => mark.slot), [2]);
 });

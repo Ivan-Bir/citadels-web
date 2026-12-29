@@ -154,7 +154,11 @@ test("reset restores all four settings blocks, recovers invalid input and preser
         panel.state.timerSettings.enabled = false;
         panel.state.starting = {handSize: 6, minUnique: 2, gold: 5, exactUnique: true, firstCrownReduction: {cards: 1, gold: 2}};
         panel.state.rules = {citySize: 10, bonuses: {firstCity: 6, otherCities: 1, allColors: 0}, preventRepeatedRandomDiscard: true, duplicateLimit: 3, diplomatCompleteCity: true, magistrateOverLimit: true, banditShareOnMagicianExchange: true};
+        panel.handleSetupNumberChange("rules", "resourceGold", "5");
+        panel.handleSetupNumberChange("rules", "resourceCards", "3");
         const before = panel.getSetup();
+        assert.equal(before.rules.resourceGold, 5);
+        assert.equal(before.rules.resourceCards, 3);
         panel.state.starting.handSize = "";
         panel.state.rules.bonuses.firstCity = -1;
         panel.handleResetStartingSettings();
@@ -293,6 +297,19 @@ test("creator mode survives remount without entering the exported game setup", (
     assert.equal(restored.state.creatorMode, true);
     assert.equal(Object.hasOwn(restored.getSetup(), "creatorMode"), false);
     assert.equal(Object.hasOwn(restored.getSetup().rules, "creatorMode"), false);
+});
+
+test("the Workshop stays with the five-gold districts in the editor and the setup viewer", () => {
+    const Panel = loadClass("CreateGamePanel", "renderStartingSettings");
+    const panel = new Panel({data: {phase: 0, userId: "host", hostId: "host", playerSlots: ["host", "guest"]}});
+    const ids = Array.from(panel.getSelectableDistricts());
+    const costs = ids.map(id => setup.districts[id].cost);
+    assert.equal(costs[ids.indexOf("architects_workshop")], 5);
+    assert.deepEqual(costs, [...costs].sort((a, b) => a - b));
+    const list = vm.runInNewContext(source.slice(0, source.indexOf("class Player extends React.Component"))
+        + "specialDistrictsByCost", {CitadelsSetup: setup});
+    const districts = {unique: {laboratory: 1, architects_workshop: 1, observatory: 1}, basic: {stone_bridge: 1}};
+    assert.deepEqual(Array.from(list(districts)), ["stone_bridge", "observatory", "architects_workshop", "laboratory"]);
 });
 
 test('Stone Bridge is selected alongside special cards without gaining a district type', () => {
